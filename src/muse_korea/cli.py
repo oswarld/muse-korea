@@ -197,7 +197,11 @@ def cmd_keepalive(args) -> int:
         print("세션 유지 예약을 해제했습니다.")
         return 0
     if args.install:
-        entry = cron.line(args.interval)
+        try:
+            entry = cron.line(args.interval)
+        except cron.UnsupportedCronCommand as exc:
+            print(f"오류: {exc}", file=sys.stderr)
+            return 1
         cron.apply(entry)
         print(f"세션 유지를 예약했습니다:\n  {entry}")
         return 0
