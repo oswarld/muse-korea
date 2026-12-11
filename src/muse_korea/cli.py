@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, browser, cron, flow, services, skill
+from . import __version__, browser, cron, flow, lookups, recipes, services, skill
 from .core import Emitter, home, read_json, subdir, write_private
 
 TERMINAL = {"logged_in", "already_logged_in", "timeout", "error"}
@@ -360,6 +360,63 @@ def cmd_skill(args) -> int:
     return 0 if state != "no-source" else 1
 
 
+# ---------------------------------------------------------------- recipes / lookups
+
+def cmd_recipes(args) -> int:
+    found, skipped = recipes.scan()
+    as_json = _json_mode(args)
+    if args.name:
+        recipe = found.get(args.name)
+        if recipe is None:
+            print(f"오류: '{args.name}' 레시피가 없습니다. 있는 것: {', '.join(found) or '없음'}", file=sys.stderr)
+            return 1
+        text = recipes.render(recipe)
+        if as_json:
+            _print({**recipe.summary(), "text": text})
+        else:
+            print(text)
+        return 0
+    if as_json:
+        _print({"recipes": [r.summary() for r in found.values()], "skipped": skipped})
+        return 0
+    for r in found.values():
+        mark = "읽기" if r.mode == "read" else "실행"
+        print(f"{r.name:22} [{mark}] {r.title} ({', '.join(r.services)})")
+    for item in skipped:
+        print(f"건너뜀: {item['path']}: {'; '.join(item['problems'])}", file=sys.stderr)
+    return 0
+
+
+def cmd_lookups(args) -> int:
+    allowed = lookups.registry()
+    as_json = _json_mode(args)
+    if args.name:
+        item = allowed.get(args.name)
+        if item is None:
+            print(f"오류: '{args.name}'은 허용 목록에 없습니다. 목록 밖의 조회는 쓰지 않습니다. "
+                  "`muse-kr lookups`로 목록을 확인하세요.", file=sys.stderr)
+            return 1
+        info = lookups.describe(item)
+        if as_json:
+            _print(info)
+        else:
+            print(f"{item.label} ({item.source})\n  예: {item.example}\n  명령: {info['command']}\n"
+                  f"  질의가 가는 곳: {info['sends_query_to']}" + (f"\n  참고: {item.note}" if item.note else ""))
+        return 0
+    if as_json:
+        _print({"package": f"{lookups.PACKAGE}@{lookups.KSKILL_VERSION}", "runner": lookups.runner(),
+                "lookups": [lookups.describe(item) for item in allowed.values()]})
+        return 0
+    category = None
+    for item in allowed.values():
+        if item.category != category:
+            category = item.category
+            print(f"\n[{category}]")
+        print(f"  {item.name:30} {item.label} ({item.source})")
+    print(f"\n사용법 받기: {lookups.runner()} instruct <이름>")
+    return 0
+
+
 # ---------------------------------------------------------------- parser
 
 def build_parser() -> argparse.ArgumentParser:
@@ -418,6 +475,12 @@ def build_parser() -> argparse.ArgumentParser:
     add("setup", cmd_setup, "브라우저와 에이전트 스킬 설치")
     add("doctor", cmd_doctor, "환경 점검")
     add("skill", cmd_skill, "에이전트 스킬만 설치·갱신")
+
+    p = add("recipes", cmd_recipes, "로그인한 뒤 할 일 안내서: 목록, 또는 이름을 주면 본문")
+    p.add_argument("name", nargs="?")
+
+    p = add("lookups", cmd_lookups, "공공 조회 허용 목록: 목록, 또는 이름을 주면 실행할 명령")
+    p.add_argument("name", nargs="?")
     return parser
 
 

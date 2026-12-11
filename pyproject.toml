@@ -43,6 +43,7 @@ packages = ["src/muse_korea"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "skills/muse-korea/SKILL.md" = "muse_korea/SKILL.md"
+"skills/muse-korea/recipes" = "muse_korea/_recipes"
 
 [tool.hatch.build.targets.sdist]
 include = ["src/muse_korea", "skills", "tests", "README.md", "AGENTS.md", "LICENSE", "NOTICE.md", "install.sh"]

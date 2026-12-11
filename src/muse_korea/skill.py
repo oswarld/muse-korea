@@ -1,8 +1,10 @@
-"""에이전트 스킬(SKILL.md)을 ~/.agents/skills/muse-korea 에 설치한다."""
+"""에이전트 스킬(SKILL.md와 recipes 폴더)을 ~/.agents/skills/muse-korea 에 설치한다."""
 from __future__ import annotations
 
 import os
 from pathlib import Path
+
+from . import recipes
 
 HERE = Path(__file__).resolve().parent
 
@@ -19,14 +21,25 @@ def target() -> Path:
     return root / "muse-korea" / "SKILL.md"
 
 
+def _copy(source: Path, dest: Path) -> bool:
+    """내용이 다를 때만 쓴다. 썼으면 True."""
+    data = source.read_bytes()
+    if dest.exists() and dest.read_bytes() == data:
+        return False
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+    return True
+
+
 def install() -> tuple[str, Path]:
     source, dest = bundled(), target()
     if source is None:
         return "no-source", dest
-    data = source.read_bytes()
-    if dest.exists() and dest.read_bytes() == data:
-        return "current", dest
     existed = dest.exists()
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(data)
+    changed = _copy(source, dest)
+    folder = recipes.bundled_dir()
+    for path in sorted(folder.glob("*.md")) if folder else []:
+        changed = _copy(path, dest.parent / "recipes" / path.name) or changed
+    if not changed:
+        return "current", dest
     return ("updated" if existed else "installed"), dest
