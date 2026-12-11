@@ -19,6 +19,7 @@ muse-kr doctor        # problems 가 [] 이면 준비 끝
   설치하면 `~/.agents/skills/muse-korea/SKILL.md`로도 복사됩니다.
 - 핵심 순서: `muse-kr login <서비스> --detach` → `qr_png`와 `qr_link`를 사용자에게 보여 주기 →
   `muse-kr wait <서비스>` 반복 → `logged_in`.
+- 로그인한 뒤 할 일은 `muse-kr recipes`에, 날씨 같은 공공 조회는 `muse-kr lookups`에 있습니다. 목록 밖의 조회 도구는 쓰지 않습니다.
 - 사용자가 휴대폰 하나로 채팅 중이면 QR을 찍을 수 없습니다. `qr_link`를 누를 수 있는 링크로 함께 보냅니다.
 
 ## 지켜야 할 열 가지
@@ -48,3 +49,7 @@ uv run muse-kr login kakao --timeout 15   # 실제 사이트에서 QR이 잡히�
 - 브라우저 위장(지문·User-Agent 변조, 스텔스 플러그인)이나 캡차 풀이는 넣지 않습니다.
 - 다른 프로젝트의 코드는 이 저장소에 복사하지 않습니다. Claude Code와 Codex CLI는 설치 스크립트가
   공식 설치 스크립트를 실행해서 받습니다 ([NOTICE.md](NOTICE.md)).
+- 레시피는 `skills/muse-korea/recipes/`에 파일 하나로 더합니다. 이 저장소에는 화면을 읽기만 하는 `mode: read`만 넣습니다.
+  공통 규칙은 `src/muse_korea/recipes.py`의 `FOOTER` 한 곳에서 고칩니다.
+- 공공 조회는 `src/muse_korea/lookups.py`의 허용 목록으로만 늘립니다. 넣기 전에 그 스킬의 원문을 읽고 기준 다섯 가지를 확인합니다.
+  받는 것과 받지 않는 것은 [docs/adding-a-recipe.md](docs/adding-a-recipe.md)에 있습니다.

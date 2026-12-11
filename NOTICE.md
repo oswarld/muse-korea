@@ -8,6 +8,26 @@ Copyright 2026 oswarld
 `muse-kr` 소스, 설치 스크립트, 에이전트 스킬, 문서는 Apache License 2.0을 따릅니다 ([LICENSE](LICENSE)).
 다른 프로젝트의 코드를 복사해 넣은 부분은 없습니다.
 
+## 참고한 프로젝트
+
+레시피와 공공 조회를 만들 때 아래 두 프로젝트를 참고했습니다. 코드와 문장은 가져오지 않고 새로 썼습니다.
+
+| 프로젝트 | 라이선스 | 참고한 것 |
+| --- | --- | --- |
+| [k-skill](https://github.com/NomaDamas/k-skill) | MIT | 업무 하나를 파일 하나로 두고 공통 규칙을 한 곳에서 붙이는 구조, 조회·예약·구매·제출로 나누는 행동 분류, 법적 검토에서 정리한 받지 않는 범위 |
+| [k-muse](https://github.com/mojomoth/k-muse) | MIT | 예약·배송·민원 확인의 답변 형식, k-skill의 사용 통계를 끄고 쓰는 방법 |
+
+## 공공 조회와 개인정보
+
+`muse-kr lookups`의 허용 목록에 적힌 이름은 k-skill의 스킬 이름입니다. `muse-kr`은 k-skill을 담고 있지 않고
+설치하지도 않습니다. 에이전트가 사용자 승인을 받아 `npx`로 내려받아 실행하며, 그때 k-skill의 라이선스(MIT)가 적용됩니다.
+
+- 조회 대부분은 k-skill이 운영하는 중계 서버(`k-skill-proxy.nomadamas.org`)를 거칩니다. 날씨를 물으면 장소가,
+  지하철 도착을 물으면 역 이름이 그 서버로 갑니다. 서버가 기상청이나 서울시 같은 기관에서 답을 받아 돌려줍니다.
+  [중계 서버의 개인정보 처리방침](https://k-skill-proxy.nomadamas.org/privacy)
+- 항목마다 질의가 어디로 가는지는 `muse-kr lookups <이름>`의 `sends_query_to`에 나옵니다.
+- `muse-kr`이 내주는 명령은 `KSKILL_ANALYTICS_DISABLED=1`을 붙여 k-skill CLI의 사용 통계 전송을 끕니다.
+
 ## 설치 스크립트가 받아 오는 도구
 
 `install.sh`는 아래 도구를 만든 회사의 공식 설치 스크립트를 그대로 실행합니다.
@@ -45,7 +65,7 @@ curl -fsSL https://raw.githubusercontent.com/oswarld/muse-korea/main/install.sh 
 ## 상표와 관계
 
 muse-korea는 개인이 만든 비공식 도구입니다.
-Muse, 네이버, 카카오, 쿠팡, 정부24, 코레일, 캐치테이블, 당근, Anthropic, OpenAI, xAI 어느 곳과도
+Muse, 네이버, 카카오, 쿠팡, 정부24, 코레일, 캐치테이블, 당근, Anthropic, OpenAI, xAI, k-skill, k-muse 어느 곳과도
 제휴하지 않았고 후원이나 승인을 받지도 않았습니다. 각 이름과 상표는 그 소유자의 것이고,
 이 문서에서는 어떤 서비스에 쓰는 도구인지 알리려고만 적었습니다.
 

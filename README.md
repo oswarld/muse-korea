@@ -45,6 +45,8 @@ Muse만 되는 것은 아닙니다. ChatGPT Dots나 GrokBot처럼 VM을 주는 �
 | --- | --- |
 | `muse-kr` (이 저장소) | 한국 서비스 QR 로그인, 로그인 상태 확인, 세션·쿠키 유지 |
 | 에이전트 스킬 | Muse 같은 AI 에이전트가 `muse-kr`을 스스로 쓰는 방법 ([SKILL.md](skills/muse-korea/SKILL.md)) |
+| 레시피 | 로그인한 뒤 할 일 안내서. 내 예약 모아 보기, 쿠팡 미도착 배송, 정부24 신청 내역 ([recipes](skills/muse-korea/recipes)) |
+| 공공 조회 목록 | 날씨·지하철·실거래가 등 골라 둔 조회의 이름과 실행 명령. 조회 도구 자체는 들어 있지 않음 |
 | [Claude Code](https://claude.com/claude-code) (선택) | Anthropic의 코딩 에이전트 CLI (`claude`) |
 | [Codex CLI](https://github.com/openai/codex) (선택) | OpenAI의 코딩 에이전트 CLI (`codex`) |
 
@@ -245,6 +247,59 @@ muse-kr logout naver                                           # 이 브라우�
 - Muse VM이 이미 쓰는 브라우저가 디버깅 포트를 열어 두었다면
   `MUSE_KR_CDP_URL=http://127.0.0.1:<포트>`를 지정하세요. 그 브라우저에서 바로 로그인됩니다.
 
+## 로그인한 뒤 할 일
+
+로그인해 둔 계정에서 자주 하는 일은 안내서(레시피)로 들어 있습니다. 에이전트에게 이렇게 말하면 됩니다.
+
+| 이렇게 말하면 | 쓰는 안내서 | 하는 일 |
+| --- | --- | --- |
+| "이번 주 내 기차표랑 식당 예약 모아 줘" | `my-reservations` | 코레일 승차권과 캐치테이블 예약을 기간으로 모아 한 표로 답함 |
+| "쿠팡에서 아직 안 온 물건 언제 와?" | `coupang-undelivered` | 도착하지 않은 주문과 도착 예정일을 읽음 |
+| "정부24에 신청한 민원 어떻게 됐어?" | `gov24-applications` | 처리 상태와 화면에 나온 다음 할 일을 읽음 |
+
+```bash
+muse-kr recipes                      # 목록
+muse-kr recipes coupang-undelivered  # 에이전트가 따를 본문
+```
+
+- 내장 안내서는 화면을 읽어 답하기만 합니다. 예약 변경, 결제, 신청, 파일 저장은 하지 않습니다.
+- 내 안내서는 `~/.config/muse-korea/recipes/`에 Markdown 파일로 두면 목록에 함께 나옵니다.
+  형식과 받지 않는 업무는 [docs/adding-a-recipe.md](docs/adding-a-recipe.md)에 있습니다.
+
+## 공공 조회
+
+날씨, 지하철 도착, 실거래가 같은 공공 자료는 [k-skill](https://github.com/NomaDamas/k-skill)(MIT)의 조회 스킬 가운데
+25개를 골라 쓸 수 있게 했습니다. k-skill은 다른 분들이 만든 도구이고 이 저장소에 들어 있지 않습니다.
+`muse-kr`은 실행할 명령만 내주고, 에이전트는 사용자에게 먼저 알리고 승인받은 뒤에 실행합니다.
+
+```bash
+muse-kr lookups                 # 허용 목록
+muse-kr lookups korea-weather   # 실행할 명령과 질의가 가는 곳
+```
+
+<details>
+<summary>허용 목록 25개</summary>
+
+| 분야 | 조회 |
+| --- | --- |
+| 교통 | 서울 지하철 실시간 도착(`seoul-subway-arrival`), 따릉이 대여소 현황(`seoul-bike`), 서울 실시간 혼잡도(`seoul-density`), 연안여객선 운항 정보(`komsa-ferry-info`), 전기차 충전소와 충전기 상태(`ev-charger-nearby`), 지하철 분실물 찾는 방법(`subway-lost-property`), 외교부 여행경보(`mofa-travel-safety`) |
+| 생활 | 날씨 (기상청 단기예보)(`korea-weather`), 미세먼지와 초미세먼지(`fine-dust-location`), 한강 수위와 유량(`han-river-water-level`), 생활쓰레기 배출 요일과 시간(`household-waste-info`), 학교 급식 식단(`k-schoollunch-menu`), 공휴일과 24절기(`korean-holiday-calendar`), 농수축산물 도소매 가격(`kamis-food-price`), 우편번호와 영문 주소(`zipcode-search`) |
+| 부동산 | 부동산 실거래가(`real-estate-search`), 청약가점과 예치금 기준(`housing-subscription-reference`) |
+| 공공 | 국회 의안과 본회의 표결(`assembly-bill-vote-search`), 국가통계 (KOSIS)(`kosis-stats`), 국가유산과 행사(`korean-heritage-search`), 조선왕조실록 검색(`joseon-sillok-search`) |
+| 건강 | 장기요양기관과 건강검진기관(`nhis-care-checkup-search`) |
+| 기업 | 법인 기본정보(`fsc-corporate-info`), 나라장터 부정당제재 업체(`g2b-sanctioned-supplier`), 국민연금 가입 사업장(`national-pension-workplace`) |
+
+</details>
+
+고른 기준은 이렇습니다. 출처가 공공기관의 공식 API나 공개 화면이고, 로그인·브라우저·API 키 없이 되고,
+조회만 하는 것입니다. 쇼핑몰·중고거래·포털 검색, 예약과 구매, 다른 사람의 개인정보를 찾는 일,
+투자 분석은 넣지 않았습니다. 뺀 것과 이유는 [lookups.py](src/muse_korea/lookups.py)에 적었습니다.
+
+- 조회 대부분은 k-skill이 운영하는 중계 서버를 거칩니다. 물어본 장소나 역 이름이 그 서버로 갑니다 ([NOTICE.md](NOTICE.md#공공-조회와-개인정보)).
+- 명령에는 k-skill의 사용 통계 전송을 끄는 설정과 확인해 둔 버전(`0.11.2`)이 들어 있습니다.
+- Node.js 18 이상과 `npx`가 필요합니다. 일부 조회는 `python3`도 씁니다.
+- 목록에 없는 조회는 `muse-kr`이 명령을 내주지 않습니다.
+
 ## 사이트 추가
 
 `~/.config/muse-korea/services.json`에 적어 두면 `muse-kr login <name>`으로 씁니다.
@@ -297,6 +352,8 @@ Node.js 20 이상에서 `npx kordoc`으로 실행하며, 사용법은 그 저장
 | `muse-kr cookies-import <파일>` | 내보낸 쿠키 가져오기 |
 | `muse-kr logout <서비스>` | 이 브라우저의 로그인 정보 삭제 |
 | `muse-kr browser start\|stop\|status` | 전용 브라우저 관리 |
+| `muse-kr recipes [이름]` | 로그인한 뒤 할 일 안내서 목록, 이름을 주면 본문 |
+| `muse-kr lookups [이름]` | 공공 조회 허용 목록, 이름을 주면 실행할 명령 |
 | `muse-kr setup`, `doctor`, `skill` | 브라우저·스킬 설치, 환경 점검, 스킬 갱신 |
 
 터미널이 아닌 곳에서 실행하면 JSON으로 출력합니다. 터미널에서도 `--json`을 붙이면 JSON이 나옵니다.
@@ -317,6 +374,8 @@ Node.js 20 이상에서 `npx kordoc`으로 실행하며, 사용법은 그 저장
 | QR 안의 주소를 링크로 꺼내기 | 네이버·카카오·쿠팡·정부24·당근에서 `https` 주소인 것을 확인 |
 | 같은 휴대폰에서 그 링크를 눌러 로그인 | 아직 확인 못 함. 서비스에 따라 앱이 아니라 브라우저로 열릴 수 있음 |
 | Linux 컨테이너 (Debian arm64, 화면 없음, 일반 사용자, 영어 로캘) | 네이버·카카오·쿠팡·정부24·당근 QR이 나오는 것을 확인 |
+| 레시피 3종 (예약, 쿠팡 배송, 정부24 민원) | 실제 로그인 화면과 대조하지 못함. 목록 주소는 로그인 판정에 쓰는 주소와 같음 |
+| 공공 조회 허용 목록 25개 | k-skill 0.11.2 꾸러미의 사용법 원문을 읽고 골랐음. 날씨·지하철·실거래가 세 건은 명령을 돌려 사용법이 나오는 것을 확인. 그 사용법대로 실제 조회까지 해 보지는 않음 |
 | Windows 실행 | 아직 돌려 보지 못함 |
 | Muse, ChatGPT Dots, GrokBot의 VM 안에서 실행 | 직접 돌려 보지 못함. Muse에서 브라우저가 뜨지 않는다는 제보를 받아 컨테이너에서 재현되는 원인 셋을 고쳤음. 그 뒤 네이버 로그인은 됐다가 풀렸고, 카카오와 쿠팡은 VM의 네트워크 때문에 막힌다는 제보가 있음 |
 
@@ -372,6 +431,7 @@ uv run python scripts/make_intro_gif.py    # 맨 위 GIF 다시 만들기
 ```
 
 사이트별 설정은 [services.py](src/muse_korea/services.py) 한 곳에 모아 두었습니다.
+레시피와 조회 목록을 늘리는 방법은 [docs/adding-a-recipe.md](docs/adding-a-recipe.md)에 있습니다.
 기여할 때 지킬 점은 [AGENTS.md](AGENTS.md)에 있습니다.
 
 ## 라이선스
@@ -381,5 +441,5 @@ uv run python scripts/make_intro_gif.py    # 맨 위 GIF 다시 만들기
 - Claude Code와 Codex CLI는 이 저장소에 들어 있지 않습니다. 고른 경우에만 설치 스크립트가
   공식 배포처에서 받아 오고, 각 도구의 라이선스와 약관이 따로 적용됩니다.
 - 맨 위 그림의 캐릭터 졸리는 Muse의 캐릭터이고 이 라이선스의 대상이 아닙니다.
-- 의존 라이브러리, 상표, 서비스 약관은 [NOTICE.md](NOTICE.md)에 정리했습니다.
+- 참고한 프로젝트(k-skill, k-muse), 의존 라이브러리, 상표, 서비스 약관은 [NOTICE.md](NOTICE.md)에 정리했습니다.
 - 소프트웨어는 보증 없이 제공됩니다. 사용에 따른 책임은 사용자에게 있습니다.
