@@ -76,8 +76,8 @@ def _worker_alive(name: str) -> bool:
         return False
 
 
-def _follow(name: str, timeout: float, as_json: bool) -> int:
-    """백그라운드 로그인의 새 이벤트를 출력한다. 새 이벤트가 오거나 끝나면 바로 돌아온다."""
+def _follow(name: str, timeout: float, as_json: bool, *, first_screen: bool = False) -> int:
+    """새 이벤트를 출력한다. 로그인 시작 시에는 QR·화면 또는 종료까지 기다린다."""
     cursor_file = subdir("run") / f"{name}.cursor"
     cursor = read_json(cursor_file, {}).get("n", 0)
     out = Emitter(as_json)
@@ -93,11 +93,13 @@ def _follow(name: str, timeout: float, as_json: bool) -> int:
                 out(record.pop("event"), **record)
             cursor_file.write_text(json.dumps({"n": len(events)}))
             last = next((e for e in reversed(out.events) if e["event"] in TERMINAL), None)
-            if last is None:
+            if last is not None:
+                if last["event"] == "logged_in":
+                    return 0 if last.get("verified", True) else 3
+                return {"already_logged_in": 0, "timeout": 2, "error": 1}[last["event"]]
+            if not first_screen or any(e["event"] in {"qr", "screen"} for e in out.events):
                 return 0
-            if last["event"] == "logged_in":
-                return 0 if last.get("verified", True) else 3
-            return {"already_logged_in": 0, "timeout": 2, "error": 1}[last["event"]]
+            cursor = len(events)
         if not _worker_alive(name):
             out("error", service=name, message="로그인 작업이 실행 중이 아닙니다. `muse-kr login` 을 다시 실행하세요.")
             return 1
@@ -125,7 +127,7 @@ def cmd_login(args) -> int:
         proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=open(home() / "login.log", "ab"), start_new_session=True)
         (subdir("run") / f"{service.name}.pid").write_text(json.dumps({"pid": proc.pid}))
-        return _follow(service.name, 60, as_json)
+        return _follow(service.name, 60, as_json, first_screen=True)
 
     emit = Emitter(as_json and not args.worker, log=_events_file(service.name) if args.worker else None)
     if args.worker:
