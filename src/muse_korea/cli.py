@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, browser, cron, flow, lookups, recipes, services, skill
+from . import __version__, artifacts, browser, cron, flow, lookups, qr, recipes, services, skill
 from .state import StateError
 from .core import Emitter, home, read_json, subdir, write_private
 
@@ -75,6 +75,15 @@ def _worker_alive(name: str) -> bool:
         return False
 
 
+def _live_link(record: dict) -> str:
+    """백그라운드 작업이 아직 보여 주고 있는 QR에서만 주소를 복원한다."""
+    try:
+        found = qr.find_qr(Path(record["qr_png"]).read_bytes())
+    except (KeyError, OSError, ValueError):
+        return ""
+    return qr.link(found[0]) if found else ""
+
+
 def _follow(name: str, timeout: float, as_json: bool, *, first_screen: bool = False) -> int:
     """새 이벤트를 출력한다. 로그인 시작 시에는 QR·화면 또는 종료까지 기다린다."""
     cursor_file = subdir("run") / f"{name}.cursor"
@@ -88,7 +97,11 @@ def _follow(name: str, timeout: float, as_json: bool, *, first_screen: bool = Fa
             time.sleep(0.4)  # 연달아 오는 이벤트를 한 번에 묶는다
             events = _read_events(name)
             fresh = events[cursor:]
+            latest = next((r for r in reversed(fresh) if r["event"] == "qr" or r["event"] in TERMINAL), None)
             for record in fresh:
+                record.pop("qr_link", None)
+                if record is latest and record["event"] == "qr":
+                    record["qr_link"] = _live_link(record)
                 out(record.pop("event"), **record)
             write_private(cursor_file, json.dumps({"n": len(events)}))
             last = next((e for e in reversed(out.events) if e["event"] in TERMINAL), None)
@@ -116,7 +129,7 @@ def cmd_login(args) -> int:
 
     if args.detach:
         log = _events_file(service.name)
-        write_private(log, "")  # QR 링크가 기록되므로 본인만 읽게 한다
+        write_private(log, "")
         write_private(subdir("run") / f"{service.name}.cursor", json.dumps({"n": 0}))
         command = [sys.executable, "-m", "muse_korea", "login", service.name, "--worker", "--timeout", str(args.timeout)]
         for flag, value in (("--url", args.url), ("--out", args.out)):
@@ -124,13 +137,11 @@ def cmd_login(args) -> int:
                 command += [flag, value]
         command += [f for f, on in (("--force", args.force), ("--headless", args.headless)) if on]
         proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                stderr=open(home() / "login.log", "ab"), start_new_session=True)
+                                stderr=subprocess.DEVNULL, start_new_session=True)
         write_private(subdir("run") / f"{service.name}.pid", json.dumps({"pid": proc.pid}))
         return _follow(service.name, 60, as_json, first_screen=True)
 
-    emit = Emitter(as_json and not args.worker, log=_events_file(service.name) if args.worker else None)
-    if args.worker:
-        emit.as_json, emit.sink = True, open(os.devnull, "w")
+    emit = Emitter(as_json or args.worker, log=_events_file(service.name) if args.worker else None)
     try:
         with _session(args, emit) as (context, info):
             _prepare(context, info)
@@ -488,6 +499,12 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        if args.func in (cmd_login, cmd_status):
+            try:
+                artifacts.sweep()
+            except (OSError, ValueError) as exc:
+                print(f"로그인 이미지 정리 실패. {exc}", file=sys.stderr)
+                return 1
         return args.func(args) or 0
     except (browser.BrowserError, StateError) as exc:
         print(f"오류: {exc}", file=sys.stderr)

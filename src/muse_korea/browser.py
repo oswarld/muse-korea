@@ -13,6 +13,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from contextlib import contextmanager
@@ -232,30 +233,28 @@ def start(headless: bool | None = None, *, emit=None) -> dict:
             warning = "화면(DISPLAY)도 Xvfb도 없어 헤드리스로 실행합니다. 네이버·쿠팡은 헤드리스를 차단합니다. `apt-get install -y xvfb` 후 `muse-kr browser stop` 하고 다시 시도하세요."
 
     port = _free_port(int(os.environ.get("MUSE_KR_PORT") or DEFAULT_PORT))
-    log_path = home() / "browser.log"
     # Linux root로 그대로 실행하는 Chromium은 샌드박스를 지원하지 않는다.
     root = sys.platform.startswith("linux") and not identity and os.geteuid() == 0
     sandbox = not root and os.environ.get("MUSE_KR_NO_SANDBOX") != "1"
     while True:
-        offset = log_path.stat().st_size if log_path.exists() else 0
-        try:
-            with open(log_path, "ab") as log:
+        # Chrome이 페이지 주소를 출력해도 영구 로그로 남기지 않는다.
+        with tempfile.TemporaryFile(dir=home()) as log:
+            try:
                 proc = subprocess.Popen(
                     launch_args(binary, profile, port, headless, sandbox),
                     stdout=log, stderr=log, stdin=subprocess.DEVNULL, env=env, start_new_session=True, **identity,
                 )
-        except OSError as exc:
-            _kill(xvfb_pid)
-            raise BrowserError(f"브라우저를 실행하지 못했습니다. 실행 파일과 권한을 확인하세요. {exc}") from exc
-        deadline = time.time() + 30
-        while time.time() < deadline and not alive(port) and proc.poll() is None:
-            time.sleep(0.25)
-        if alive(port):
-            break
-        exited = proc.poll() is not None
-        with open(log_path, "rb") as fh:
-            fh.seek(offset)
-            output = fh.read().decode("utf-8", "replace")
+            except OSError as exc:
+                _kill(xvfb_pid)
+                raise BrowserError(f"브라우저를 실행하지 못했습니다. 실행 파일과 권한을 확인하세요. {exc}") from exc
+            deadline = time.time() + 30
+            while time.time() < deadline and not alive(port) and proc.poll() is None:
+                time.sleep(0.25)
+            if alive(port):
+                break
+            exited = proc.poll() is not None
+            log.seek(0)
+            output = log.read().decode("utf-8", "replace")
         if (exited and sandbox and sys.platform.startswith("linux")
                 and os.environ.get("MUSE_KR_NO_SANDBOX") != "0" and sandbox_failed(output)):
             sandbox = False
@@ -266,10 +265,10 @@ def start(headless: bool | None = None, *, emit=None) -> dict:
             continue
         _kill(proc.pid, xvfb_pid)
         if exited:
-            raise BrowserError(f"브라우저가 바로 종료됐습니다. {explain(output)} (전체 로그: {log_path})")
+            raise BrowserError(f"브라우저가 바로 종료됐습니다. {explain(output)}")
         raise BrowserError(
             f"브라우저는 떴지만 디버깅 포트({port})가 30초 안에 열리지 않았습니다. "
-            f"관리 정책이 원격 디버깅을 막고 있을 수 있습니다. MUSE_KR_BROWSER 로 다른 Chrome을 지정해 보세요. (전체 로그: {log_path})")
+            f"관리 정책이 원격 디버깅을 막고 있을 수 있습니다. MUSE_KR_BROWSER 로 다른 Chrome을 지정해 보세요.")
     info = {
         "endpoint": f"http://127.0.0.1:{port}", "port": port, "pid": proc.pid, "xvfb_pid": xvfb_pid,
         "binary": binary, "headless": bool(headless), "sandbox": sandbox, "profile": str(profile),

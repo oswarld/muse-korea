@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -36,7 +37,10 @@ def file_lock(path: Path, *, blocking: bool = True):
         if os.name == "nt":
             import msvcrt
 
-            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK, 1)
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK, 1)
+            except PermissionError as exc:
+                raise BlockingIOError from exc
         else:
             import fcntl
 
@@ -53,7 +57,7 @@ def sync_directory(directory: Path) -> None:
             os.close(fd)
 
 
-def write_private(path: Path, data: bytes | str, *, exclusive: bool = False) -> None:
+def write_private(path: Path, data: bytes | str, *, exclusive: bool = False, on_create=None) -> None:
     """권한 600으로 원자적 저장. 쿠키 등 민감한 파일에 쓴다."""
     if isinstance(data, str):
         data = data.encode("utf-8")
@@ -62,6 +66,8 @@ def write_private(path: Path, data: bytes | str, *, exclusive: bool = False) -> 
     try:
         with os.fdopen(fd, "wb") as fh:
             os.chmod(tmp, 0o600)
+            if on_create:
+                on_create(Path(tmp), os.fstat(fh.fileno()))
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
@@ -99,15 +105,18 @@ class Emitter:
 
     def __call__(self, event: str, **fields) -> dict:
         record = {"event": event, **{k: v for k, v in fields.items() if v not in (None, "", [])}}
-        self.events.append(record)
-        line = json.dumps(record, ensure_ascii=False)
+        # 화면 문구나 예외 메시지에 확인 주소가 섞여 있어도 로그에 남기지 않는다.
+        for field in ("text", "message"):
+            if field in record:
+                record[field] = re.sub(r"https?://\S+", "[주소 생략]", record[field], flags=re.I)
+        public = {k: v for k, v in record.items() if k not in ("qr_link", "ascii")}
+        self.events.append(public)
         if self.log is not None:
-            # 로그인 확인용 주소가 들어가므로 본인만 읽게 만든다.
             fd = os.open(self.log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
             with os.fdopen(fd, "a", encoding="utf-8") as fh:
-                fh.write(line + "\n")
+                fh.write(json.dumps(public, ensure_ascii=False) + "\n")
         if self.as_json:
-            print(line, file=self.sink, flush=True)
+            print(json.dumps(record, ensure_ascii=False), file=self.sink, flush=True)
         else:
             text = _human(record)
             if text:
@@ -124,7 +133,7 @@ def _human(r: dict) -> str:
             lines.append(r["ascii"])
         lines.append(f"  QR 이미지: {r.get('qr_png')}")
         if r.get("qr_link"):
-            lines.append(f"  이 휴대폰에서 보고 있다면 QR을 찍는 대신 이 주소를 여세요: {r['qr_link']}")
+            lines.append(f"  휴대폰에서 보고 계시면 이 링크를 누르세요. {r['qr_link']}")
         if r.get("numbers"):
             lines.append(f"  화면에 표시된 숫자: {', '.join(r['numbers'])} (앱에서 같은 숫자를 선택)")
         if r.get("remaining"):

@@ -49,6 +49,7 @@ muse-kr login naver --detach     # naver | kakao | coupang | gov24 | korail | ca
    - 링크가 앱으로 안 넘어가면 차례로 권한다. 링크를 길게 눌러 복사한 뒤 해당 앱(네이버 앱,
      카카오톡 등) 안에서 열기 → QR 이미지를 저장해 사진 앱에서 QR 읽기 → PC나 태블릿 같은
      다른 화면에 이 채팅을 띄워 놓고 찍기.
+   - 로그인 작업이 끝나면 QR 이미지와 로그인 진행 중의 화면 캡처는 즉시 삭제된다. 링크는 작업 중 터미널과 JSON의 즉시 출력에서만 받을 수 있다.
    - `qr_link`는 QR 이미지와 같은 것이다. 계정 주인에게만 보내고 다른 곳에 옮겨 적지 않는다.
      만료되면 못 쓰므로 새 `qr` 이벤트가 오면 새 링크로 다시 보낸다.
 2. `muse-kr wait naver --timeout 120`을 실행한다. 변화가 생기면 바로 돌아온다.
@@ -61,6 +62,8 @@ muse-kr login naver --detach     # naver | kakao | coupang | gov24 | korail | ca
    - `timeout`, `error`: 사용자에게 알리고 `login`부터 다시 한다.
      단, `error`에 `reason: "blocked"`가 있으면 서비스가 이 컴퓨터의 접속을 거부한 것이다.
      다시 시도해도 같다. 되풀이하지 말고 `message`를 그대로 전한다.
+     `screen_png`가 있으면 계정 주인에게 차단 화면을 보여 준다. 이 캡처는 종료 후에도 열 수 있으며
+     다음 `login` 또는 `status` 실행을 시작할 때 삭제된다.
 3. 종료 코드: 0 진행 중 또는 성공, 1 오류, 2 시간 초과, 3 로그인은 된 듯하나 검증 못 함.
 
 목록에 없는 사이트는 `muse-kr login --url <로그인 주소> --detach`로 같은 순서를 쓴다.
