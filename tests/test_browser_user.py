@@ -119,7 +119,7 @@ def test_keep_original_profile(root, monkeypatch, platform, enabled):
 def test_default_root_launch(root, monkeypatch):
     monkeypatch.setenv("MUSE_KR_DIAGNOSTICS", "1")
     monkeypatch.delenv("MUSE_KR_DROP_PRIVILEGE")
-    monkeypatch.setattr(browser, "alive", lambda port: True)
+    monkeypatch.setattr(browser, "_wait_for_browser", lambda *_: "our-browser")
     launch = Mock(return_value=SimpleNamespace(pid=42))
     monkeypatch.setattr(browser.subprocess, "Popen", launch)
     assert browser.start(headless=True)["sandbox"] is False
@@ -135,7 +135,7 @@ def test_root_launch_migrates_profile_and_drops_privileges(root, monkeypatch, di
     (old / "Default" / "data").write_bytes(b"test")
     if disable:
         monkeypatch.setenv("MUSE_KR_NO_SANDBOX", "1")
-    monkeypatch.setattr(browser, "alive", lambda port: True)
+    monkeypatch.setattr(browser, "_wait_for_browser", lambda *_: "our-browser")
     launch = Mock(return_value=SimpleNamespace(pid=42))
     monkeypatch.setattr(browser.subprocess, "Popen", launch)
     info = browser.start(headless=True)
@@ -153,32 +153,35 @@ def test_root_launch_migrates_profile_and_drops_privileges(root, monkeypatch, di
     assert all(call.args[0].is_relative_to(root) for call in os.chown.call_args_list)
 
 
-@pytest.mark.parametrize("reason,strict,retry", [
-    ("No usable sandbox!", False, True),
-    ("No usable sandbox!", True, False),
-    ("zygote_host_impl_linux.cc: unrelated error", False, False),
+@pytest.mark.parametrize("reason,strict,fallback,expected_attempts", [
+    ("No usable sandbox!", False, True, 2),
+    ("No usable sandbox!", True, False, 1),
+    ("zygote_host_impl_linux.cc: unrelated error", False, False, 3),
 ])
-def test_retry_only_on_sandbox_failure(root, monkeypatch, reason, strict, retry, capsys):
+def test_disable_sandbox_only_on_sandbox_failure(root, monkeypatch, reason, strict, fallback, expected_attempts, capsys):
     attempts = []
 
     def launch(args, **options):
         attempts.append(args)
         assert options["user"] == USER.pw_uid
         options["stderr"].write(reason.encode())
+        options["stderr"].flush()
         return SimpleNamespace(pid=42, poll=lambda: 1)
 
     if strict:
         monkeypatch.setenv("MUSE_KR_NO_SANDBOX", "0")
+    monkeypatch.setattr(browser, "_free_port", Mock(side_effect=[41001, 41002, 41003]))
     monkeypatch.setattr(browser.subprocess, "Popen", launch)
-    monkeypatch.setattr(browser, "alive", lambda port: len(attempts) == 2)
-    if retry:
+    monkeypatch.setattr(browser, "_wait_for_browser", lambda *_: "our-browser" if fallback and len(attempts) == 2 else None)
+    if fallback:
         info = browser.start(headless=True)
         assert not info["sandbox"] and "--no-sandbox" in info["warning"]
         assert "--no-sandbox" in attempts[1] and "--no-sandbox" in capsys.readouterr().err
     else:
         with pytest.raises(browser.BrowserError):
             browser.start(headless=True)
-        assert len(attempts) == 1
+        assert all("--no-sandbox" not in args for args in attempts)
+    assert len(attempts) == expected_attempts
     assert "--no-sandbox" not in attempts[0]
 
 
@@ -193,9 +196,9 @@ def test_account_failure_never_launches_as_root(root, monkeypatch):
 
 def test_warn_on_every_unsandboxed_reuse(root, monkeypatch, capsys):
     core.write_json(browser.info_path(), {
-        "port": 8123, "endpoint": "http://127.0.0.1:8123", "sandbox": False,
+        "port": 8123, "endpoint": "http://127.0.0.1:8123", "sandbox": False, "instance": "our-browser",
     })
-    monkeypatch.setattr(browser, "alive", lambda port: True)
+    monkeypatch.setattr(browser, "_local_instance", lambda port: "our-browser")
     for _ in range(2):
         info = browser.start()
         assert not info["started"]
@@ -210,9 +213,9 @@ def test_worker_warns_before_cdp_connection_failure(root, monkeypatch):
     from muse_korea import cli
 
     core.write_json(browser.info_path(), {
-        "port": 8123, "endpoint": "http://127.0.0.1:8123", "sandbox": False,
+        "port": 8123, "endpoint": "http://127.0.0.1:8123", "sandbox": False, "instance": "our-browser",
     })
-    monkeypatch.setattr(browser, "alive", lambda port: True)
+    monkeypatch.setattr(browser, "_local_instance", lambda port: "our-browser")
     monkeypatch.setattr(browser, "ensure_tab", Mock(side_effect=browser.BrowserError("unavailable")))
     assert cli.main(["login", "naver", "--worker"]) == 1
     warning, error = cli._read_events("naver")

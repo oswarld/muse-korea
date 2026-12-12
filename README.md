@@ -261,14 +261,19 @@ VPN이나 프록시로 IP를 바꾸거나 다른 컴퓨터의 로그인 쿠키�
 ## 로그인된 브라우저를 다른 도구에서 쓰기
 
 ```bash
-muse-kr browser status                                         # endpoint: http://127.0.0.1:9344
+muse-kr browser status                                         # endpoint: http://127.0.0.1:<포트>
 muse-kr cookies naver --format netscape -o naver-cookies.txt   # json, header 형식도 가능
 muse-kr cookies-import naver-cookies.json                      # 다른 컴퓨터에서 내보낸 쿠키 가져오기
 muse-kr logout naver                                           # 이 브라우저에서 로그인 정보 삭제
 ```
 
 - `endpoint`는 Chrome DevTools Protocol 주소입니다. Playwright의 `connect_over_cdp` 같은 것으로 붙으면
-  로그인된 상태 그대로 페이지가 열립니다.
+  로그인된 상태 그대로 페이지가 열립니다. 시작할 때마다 비어 있는 로컬 포트를 고르고
+  실행한 브라우저가 출력한 식별자가 로컬 CDP 응답과 일치해야 설정 폴더의 `browser.json`(권한 600)에
+  주소와 식별자를 기록합니다. 재사용할 때도 식별자를 확인합니다. 이전 버전으로 실행 중인 브라우저는
+  작업을 마친 뒤 종료하고 다시 시작하세요.
+- `MUSE_KR_PORT`로 첫 시도의 포트를 지정할 수 있습니다. 포트가 이미 사용 중이거나 브라우저가
+  검증 전에 종료되거나 CDP 검증에 실패하면 다른 로컬 포트에서 최대 두 번 더 시도합니다.
 - Muse VM이 이미 쓰는 브라우저가 디버깅 포트를 열어 두었다면
   `MUSE_KR_CDP_URL=http://127.0.0.1:<포트>`를 지정하세요. 그 브라우저에서 바로 로그인됩니다.
 
