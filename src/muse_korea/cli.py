@@ -33,13 +33,11 @@ def _service(args, registry):
     return registry[args.service]
 
 
-def _session(args):
-    return browser.session(headless=True if getattr(args, "headless", False) else None)
+def _session(args, emit=None):
+    return browser.session(headless=True if getattr(args, "headless", False) else None, emit=emit)
 
 
-def _prepare(context, info, emit=None) -> None:
-    if info.get("warning") and emit:
-        emit("info", message=info["warning"])
+def _prepare(context, info) -> None:
     # 브라우저가 새로 켜졌으면(우리가 띄웠든 밖에서 다시 켜졌든) 저장해 둔 세션 쿠키를 되살린다.
     if flow.needs_restore(info.get("started"), info.get("instance", ""), flow.seen_browser()):
         flow.restore_state(context)
@@ -134,8 +132,8 @@ def cmd_login(args) -> int:
     if args.worker:
         emit.as_json, emit.sink = True, open(os.devnull, "w")
     try:
-        with _session(args) as (context, info):
-            _prepare(context, info, emit)
+        with _session(args, emit) as (context, info):
+            _prepare(context, info)
             return flow.login(context, service, emit, timeout=args.timeout, out=out_dir, force=args.force,
                               all_services=list(registry.values()))
     except (browser.BrowserError, StateError) as exc:
