@@ -9,6 +9,7 @@ from . import qr
 from .browser import keep_one_tab
 from .core import home, now, read_json, subdir, write_json, write_private
 from .services import Service
+from .state import load_state, save_encrypted, state_path
 
 EXPIRED = ("유효시간이 지났", "유효 시간이 지났", "만료되었", "만료됐", "시간이 초과", "시간 초과")
 POLL = 1.5
@@ -41,10 +42,6 @@ def notice(text: str) -> str:
 
 # ---------------------------------------------------------------- 쿠키 저장·복원
 
-def state_path() -> Path:
-    return home() / "state.json"
-
-
 def meta_path() -> Path:
     return home() / "meta.json"
 
@@ -56,8 +53,8 @@ def owned(cookies: list[dict], services) -> list[dict]:
 
 def save_state(context, services) -> int:
     cookies = owned(context.cookies(), services)
-    seen = read_json(state_path(), {}).get("browser")
-    write_json(state_path(), {"saved_at": now(), "cookies": cookies, **({"browser": seen} if seen else {})})
+    seen = load_state().get("browser")
+    save_encrypted({"saved_at": now(), "cookies": cookies, **({"browser": seen} if seen else {})})
     return len(cookies)
 
 
@@ -71,13 +68,13 @@ def needs_restore(started: bool, instance: str, seen: str | None) -> bool:
 
 
 def seen_browser() -> str | None:
-    return read_json(state_path(), {}).get("browser")
+    return load_state().get("browser")
 
 
 def remember_browser(instance: str) -> None:
-    state = read_json(state_path(), {})
+    state = load_state()
     if instance and state.get("browser") != instance:
-        write_json(state_path(), {**state, "browser": instance})
+        save_encrypted({**state, "browser": instance})
 
 
 def restorable(saved: list[dict], present: list[dict], at: float | None = None) -> list[dict]:
@@ -99,7 +96,7 @@ def restorable(saved: list[dict], present: list[dict], at: float | None = None) 
 
 
 def restore_state(context) -> int:
-    saved = read_json(state_path(), {}).get("cookies", [])
+    saved = load_state().get("cookies", [])
     todo = restorable(saved, context.cookies())
     done = 0
     for cookie in todo:  # 하나가 거부돼도 나머지는 넣는다
