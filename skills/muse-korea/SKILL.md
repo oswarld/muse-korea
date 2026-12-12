@@ -49,6 +49,7 @@ muse-kr login naver --detach     # naver | kakao | coupang | gov24 | korail | ca
    - 링크가 앱으로 안 넘어가면 차례로 권한다. 링크를 길게 눌러 복사한 뒤 해당 앱(네이버 앱,
      카카오톡 등) 안에서 열기 → QR 이미지를 저장해 사진 앱에서 QR 읽기 → PC나 태블릿 같은
      다른 화면에 이 채팅을 띄워 놓고 찍기.
+   - 로그인 작업이 끝나면 QR 이미지와 로그인 진행 중의 화면 캡처는 즉시 삭제된다. 링크는 작업 중 터미널과 JSON의 즉시 출력에서만 받을 수 있다.
    - `qr_link`는 QR 이미지와 같은 것이다. 계정 주인에게만 보내고 다른 곳에 옮겨 적지 않는다.
      만료되면 못 쓰므로 새 `qr` 이벤트가 오면 새 링크로 다시 보낸다.
 2. `muse-kr wait naver --timeout 120`을 실행한다. 변화가 생기면 바로 돌아온다.
@@ -61,6 +62,8 @@ muse-kr login naver --detach     # naver | kakao | coupang | gov24 | korail | ca
    - `timeout`, `error`: 사용자에게 알리고 `login`부터 다시 한다.
      단, `error`에 `reason: "blocked"`가 있으면 서비스가 이 컴퓨터의 접속을 거부한 것이다.
      다시 시도해도 같다. 되풀이하지 말고 `message`를 그대로 전한다.
+     `screen_png`가 있으면 계정 주인에게 차단 화면을 보여 준다. 이 캡처는 종료 후에도 열 수 있으며
+     다음 `login` 또는 `status` 실행을 시작할 때 삭제된다.
 3. 종료 코드: 0 진행 중 또는 성공, 1 오류, 2 시간 초과, 3 로그인은 된 듯하나 검증 못 함.
 
 목록에 없는 사이트는 `muse-kr login --url <로그인 주소> --detach`로 같은 순서를 쓴다.
@@ -87,7 +90,8 @@ muse-kr keepalive --install    # 20분마다 자동 실행 (crontab). --uninstal
 ## 4. 로그인된 브라우저 쓰기
 
 - 브라우저는 계속 켜져 있다. `muse-kr browser status`의 `endpoint`
-  (기본 `http://127.0.0.1:9344`)에 CDP로 붙으면 로그인된 상태로 페이지를 연다.
+  또는 설정 폴더의 `browser.json`에 기록된 `endpoint`에 CDP로 붙으면 로그인된 상태로 페이지를 연다.
+  기본 주소는 `http://127.0.0.1:<임시 포트>`이고, `MUSE_KR_PORT`로 포트를 지정할 수 있다.
 - 반대로 이미 쓰는 브라우저가 CDP 포트를 열고 있다면
   `MUSE_KR_CDP_URL=http://127.0.0.1:<포트>`를 지정해 그 브라우저에서 로그인시킨다.
 - 다른 도구에 쿠키를 넘길 때: `muse-kr cookies naver --format netscape -o <파일>`
@@ -160,7 +164,7 @@ muse-kr lookups korea-weather   # command: 실행할 명령, sends_query_to: 질
 | 화면 캡처의 한글이 네모로 나옴 | `apt-get install -y fonts-noto-cjk` |
 | `qr` 이벤트 없이 `screen`만 옴 | 사이트 화면이 바뀌었을 수 있다. `screen_png`를 확인하고 사용자에게 알린다 |
 | "브라우저가 바로 종료됐습니다" | 오류 문장에 이유가 함께 나온다. 그 이유와 `muse-kr doctor` 결과를 사용자에게 그대로 전한다. 짐작으로 원인을 말하지 않는다 |
-| `info`: "`--no-sandbox`로 띄웠습니다" | 권한이 제한된 컨테이너라 Chromium 샌드박스 없이 띄웠다는 알림이다. 그대로 진행해도 되고, 사용자에게 한 번 알린다 |
+| `info`: "`--no-sandbox`로 다시 시도합니다" | 권한이 제한된 컨테이너라 Chromium 샌드박스 없이 띄웠다는 알림이다. 그대로 진행해도 되고, 사용자에게 한 번 알린다 |
 | 이미 떠 있는 VM 브라우저를 쓰고 싶음 | 그 브라우저의 디버깅 주소를 `MUSE_KR_CDP_URL=http://127.0.0.1:<포트>`로 지정한다 |
 | 브라우저가 이상함 | `muse-kr browser stop` 후 명령을 다시 실행 (세션 쿠키는 자동 복원) |
 

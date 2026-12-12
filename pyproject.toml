@@ -21,6 +21,7 @@ classifiers = [
     "Programming Language :: Python :: 3 :: Only",
 ]
 dependencies = [
+    "cryptography>=43",
     "playwright>=1.49",
     "pillow>=10",
     "zxing-cpp>=2.2",

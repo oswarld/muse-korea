@@ -10,5 +10,7 @@ build/
 *cookies*.txt
 *cookies*.json
 state.json
+state.key
+state.key.pending
 *-qr.png
 *-screen.png
