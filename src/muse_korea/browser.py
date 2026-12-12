@@ -18,7 +18,9 @@ import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 
-from .core import home, read_json, subdir, write_json
+from . import browser_user
+from .browser_user import BrowserError
+from .core import home, read_json, write_json
 
 DEFAULT_PORT = 9344
 MAC = [
@@ -33,10 +35,6 @@ WINDOWS = [
     r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
 ]
-
-
-class BrowserError(RuntimeError):
-    pass
 
 
 def info_path() -> Path:
@@ -103,8 +101,8 @@ def alive(port: int) -> bool:
         return False
 
 
-SANDBOX_MARKS = ("No usable sandbox", "sandbox_host_linux", "Failed to move to new namespace",
-                 "setuid sandbox", "zygote_host_impl_linux")
+SANDBOX_MARKS = ("No usable sandbox", "Failed to move to new namespace",
+                 "The SUID sandbox helper binary was found, but is not configured correctly")
 NOISE = ("dbus/", "crashpad", "cpufreq", "DevTools listening", "gpu/", "angle", "vaapi", "fontconfig")
 
 
@@ -144,7 +142,7 @@ def _has_display() -> bool:
     return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
 
 
-def _start_xvfb(env: dict) -> int | None:
+def _start_xvfb(env: dict, identity: dict) -> int | None:
     """화면이 없는 리눅스(VM)에서 가상 화면을 띄운다. 헤드리스 브라우저는 네이버·쿠팡이 막는다."""
     if not shutil.which("Xvfb"):
         return None
@@ -153,7 +151,7 @@ def _start_xvfb(env: dict) -> int | None:
             continue
         proc = subprocess.Popen(
             ["Xvfb", f":{number}", "-screen", "0", "1280x900x24", "-nolisten", "tcp"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, env=env, **identity,
         )
         time.sleep(0.6)
         if proc.poll() is None:
@@ -179,21 +177,39 @@ def launch_args(binary: str, profile: Path, port: int, headless: bool, sandbox: 
         args.append("--use-mock-keychain")  # 키체인 허용 창이 뜨지 않게 한다
     elif sys.platform.startswith("linux"):
         args.append("--password-store=basic")  # 키링이 없는 VM에서도 쿠키를 저장한다
-        if not sandbox or (hasattr(os, "geteuid") and os.geteuid() == 0):
-            args.append("--no-sandbox")  # root이거나 샌드박스를 쓸 수 없는 컨테이너에서만 붙인다
+        if not sandbox:
+            args.append("--no-sandbox")
     if headless:
         args.append("--headless=new")
     args.append("about:blank")
     return args
 
 
-def start(headless: bool | None = None) -> dict:
+def _reuse_info(info: dict) -> dict:
+    if info.get("sandbox") is False:
+        # 다른 작업의 탭과 세션이 열려 있을 수 있어 자동으로 종료하지 않는다.
+        return {**info, "warning": (
+            "경고! 실행 중인 Chromium의 샌드박스가 꺼져 있습니다 (--no-sandbox). "
+            "작업을 마친 뒤 `muse-kr browser stop`으로 종료하고 다시 시작하세요.")}
+    return info
+
+
+def _warn(message: str, emit) -> None:
+    print(message, file=sys.stderr, flush=True)
+    if emit:
+        emit("info", message=message)
+
+
+def start(headless: bool | None = None, *, emit=None) -> dict:
     """브라우저가 없으면 띄우고, 접속 정보를 돌려준다."""
     bypass_proxy_for_local()
     if external_endpoint():
         return {"endpoint": external_endpoint(), "external": True, "started": False}
     info = read_json(info_path(), {})
     if info.get("port") and alive(info["port"]):
+        info = _reuse_info(info)
+        if info.get("warning"):
+            _warn(info["warning"], emit)
         return {**info, "started": False}
 
     binary = find_browser()
@@ -206,27 +222,29 @@ def start(headless: bool | None = None) -> dict:
         # 리눅스 Chrome은 --lang 보다 환경변수를 따른다. VM은 대개 영어라 사이트가 영어 화면을 주고,
         # 그러면 "QR코드 로그인" 같은 한글 버튼을 찾지 못한다.
         env["LANGUAGE"] = "ko_KR:ko:en_US:en"
+    binary, profile, identity = browser_user.prepare(binary, env)
     xvfb_pid = None
     warning = ""
     if sys.platform.startswith("linux") and not headless and not _has_display():
-        xvfb_pid = _start_xvfb(env)
+        xvfb_pid = _start_xvfb(env, identity)
         if xvfb_pid is None:
             headless = True
             warning = "화면(DISPLAY)도 Xvfb도 없어 헤드리스로 실행합니다. 네이버·쿠팡은 헤드리스를 차단합니다. `apt-get install -y xvfb` 후 `muse-kr browser stop` 하고 다시 시도하세요."
 
     port = _free_port(int(os.environ.get("MUSE_KR_PORT") or DEFAULT_PORT))
-    profile = subdir("profile")
     log_path = home() / "browser.log"
-    # MUSE_KR_NO_SANDBOX: 1 이면 처음부터 끄고, 0 이면 끄지 않는다. 없으면 샌드박스 오류로 꺼졌을 때만 끈다.
-    choice = os.environ.get("MUSE_KR_NO_SANDBOX", "")
-    sandbox = choice != "1"
+    sandbox = True
     while True:
         offset = log_path.stat().st_size if log_path.exists() else 0
-        with open(log_path, "ab") as log:
-            proc = subprocess.Popen(
-                launch_args(binary, profile, port, headless, sandbox),
-                stdout=log, stderr=log, stdin=subprocess.DEVNULL, env=env, start_new_session=True,
-            )
+        try:
+            with open(log_path, "ab") as log:
+                proc = subprocess.Popen(
+                    launch_args(binary, profile, port, headless, sandbox),
+                    stdout=log, stderr=log, stdin=subprocess.DEVNULL, env=env, start_new_session=True, **identity,
+                )
+        except OSError as exc:
+            _kill(xvfb_pid)
+            raise BrowserError(f"브라우저를 실행하지 못했습니다. 실행 파일과 권한을 확인하세요. {exc}") from exc
         deadline = time.time() + 30
         while time.time() < deadline and not alive(port) and proc.poll() is None:
             time.sleep(0.25)
@@ -236,11 +254,13 @@ def start(headless: bool | None = None) -> dict:
         with open(log_path, "rb") as fh:
             fh.seek(offset)
             output = fh.read().decode("utf-8", "replace")
-        if exited and sandbox and choice != "0" and sandbox_failed(output):
+        if (exited and sandbox and sys.platform.startswith("linux")
+                and os.environ.get("MUSE_KR_NO_SANDBOX") != "0" and sandbox_failed(output)):
             sandbox = False
             warning = (warning + " " if warning else "") + (
-                "이 환경에서는 Chromium 샌드박스를 쓸 수 없어 `--no-sandbox`로 띄웠습니다. "
-                "원하지 않으면 MUSE_KR_NO_SANDBOX=0 으로 끄세요.")
+                "경고! Chromium 샌드박스 실행 실패로 보호 기능 없이 `--no-sandbox`로 다시 시도합니다. "
+                "재시도를 막으려면 MUSE_KR_NO_SANDBOX=0 으로 설정하세요.")
+            _warn(warning, emit)
             continue
         _kill(proc.pid, xvfb_pid)
         if exited:
@@ -253,6 +273,8 @@ def start(headless: bool | None = None) -> dict:
         "binary": binary, "headless": bool(headless), "sandbox": sandbox, "profile": str(profile),
     }
     write_json(info_path(), info)
+    if sandbox and warning and emit:
+        emit("info", message=warning)
     return {**info, "started": True, "warning": warning}
 
 
@@ -322,7 +344,8 @@ def status() -> dict:
     if external_endpoint():
         return {"external": True, "endpoint": external_endpoint()}
     info = read_json(info_path(), {})
-    return {**info, "running": bool(info.get("port") and alive(info["port"]))}
+    running = bool(info.get("port") and alive(info["port"]))
+    return {**(_reuse_info(info) if running else info), "running": running}
 
 
 def ensure_tab(endpoint: str) -> None:
@@ -341,11 +364,11 @@ def ensure_tab(endpoint: str) -> None:
 
 
 @contextmanager
-def session(headless: bool | None = None):
+def session(headless: bool | None = None, *, emit=None):
     """(context, 시작 정보) 를 넘긴다. 끝나도 브라우저는 계속 켜 둔다."""
     from playwright.sync_api import sync_playwright
 
-    info = start(headless)
+    info = start(headless, emit=emit)
     ensure_tab(info["endpoint"])
     info = {**info, "instance": instance_id(info["endpoint"])}
     pw = sync_playwright().start()
