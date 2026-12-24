@@ -11,6 +11,25 @@ HINTS = ("QR", "숫자", "남은", "스캔", "촬영", "인증")
 MIN_SIDE = 100  # 이보다 작은 QR은 안내 그림 속 장식이다 (정부24 사용법 그림 등)
 
 
+def mask_qr_codes(png: bytes) -> bytes:
+    """보관할 차단 화면에서는 크기에 관계없이 감지된 QR을 모두 가린다."""
+    import zxingcpp
+    from PIL import Image, ImageDraw
+
+    image = Image.open(io.BytesIO(png)).convert("RGB")
+    codes = zxingcpp.read_barcodes(image, formats=zxingcpp.BarcodeFormat.QRCode)
+    if not codes:
+        return png
+    draw = ImageDraw.Draw(image)
+    for code in codes:
+        pos = code.position
+        corners = (pos.top_left, pos.top_right, pos.bottom_right, pos.bottom_left)
+        draw.polygon([(p.x, p.y) for p in corners], fill="black")
+    out = io.BytesIO()
+    image.save(out, format="PNG")
+    return out.getvalue()
+
+
 def find_qr(png: bytes):
     """캡처에서 가장 큰 QR 코드의 (내용, (left, top, right, bottom)) 를 돌려준다. 없으면 None."""
     import zxingcpp
