@@ -94,6 +94,13 @@ def now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S%z")
 
 
+def diagnostic_log(name: str, *, fallback):
+    if os.environ.get("MUSE_KR_DIAGNOSTICS") != "1":
+        return fallback()
+    fd = os.open(home() / name, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    return os.fdopen(fd, "a+b")
+
+
 class Emitter:
     """이벤트를 JSON 줄(에이전트용) 또는 한국어 안내문(사람용)으로 내보낸다."""
 
@@ -105,11 +112,11 @@ class Emitter:
 
     def __call__(self, event: str, **fields) -> dict:
         record = {"event": event, **{k: v for k, v in fields.items() if v not in (None, "", [])}}
+        public = {k: v for k, v in record.items() if k not in ("qr_link", "ascii")}
         # 화면 문구나 예외 메시지에 확인 주소가 섞여 있어도 로그에 남기지 않는다.
         for field in ("text", "message"):
-            if field in record:
-                record[field] = re.sub(r"https?://\S+", "[주소 생략]", record[field], flags=re.I)
-        public = {k: v for k, v in record.items() if k not in ("qr_link", "ascii")}
+            if field in public:
+                public[field] = re.sub(r"https?://\S+", "[주소 생략]", public[field], flags=re.I)
         self.events.append(public)
         if self.log is not None:
             fd = os.open(self.log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)

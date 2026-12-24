@@ -21,7 +21,7 @@ from pathlib import Path
 
 from . import browser_user
 from .browser_user import BrowserError
-from .core import home, read_json, write_json
+from .core import diagnostic_log, home, read_json, write_json
 
 DEFAULT_PORT = 9344
 MAC = [
@@ -237,8 +237,8 @@ def start(headless: bool | None = None, *, emit=None) -> dict:
     root = sys.platform.startswith("linux") and not identity and os.geteuid() == 0
     sandbox = not root and os.environ.get("MUSE_KR_NO_SANDBOX") != "1"
     while True:
-        # Chrome이 페이지 주소를 출력해도 영구 로그로 남기지 않는다.
-        with tempfile.TemporaryFile(dir=home()) as log:
+        with diagnostic_log("browser.log", fallback=lambda: tempfile.TemporaryFile(dir=home())) as log:
+            offset = log.seek(0, os.SEEK_END)
             try:
                 proc = subprocess.Popen(
                     launch_args(binary, profile, port, headless, sandbox),
@@ -253,7 +253,7 @@ def start(headless: bool | None = None, *, emit=None) -> dict:
             if alive(port):
                 break
             exited = proc.poll() is not None
-            log.seek(0)
+            log.seek(offset)
             output = log.read().decode("utf-8", "replace")
         if (exited and sandbox and sys.platform.startswith("linux")
                 and os.environ.get("MUSE_KR_NO_SANDBOX") != "0" and sandbox_failed(output)):

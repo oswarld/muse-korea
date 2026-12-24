@@ -29,9 +29,10 @@ def test_link_only_in_immediate_output(tmp_path):
         emit("qr", qr_link=LINK, ascii="ascii-marker")
         emit("screen", text=f"QR {LINK}")
         emit("error", message=f"page {LINK}")
-        assert sink.getvalue().count(LINK) == 1
+        assert sink.getvalue().count(LINK) == 3
         assert LINK not in str(emit.events)
     saved = log.read_text()
+    assert saved.count("[주소 생략]") == 4
     assert LINK not in saved and "qr_link" not in saved and "ascii-marker" not in saved
 
 
@@ -281,3 +282,26 @@ def test_cleanup_error_keeps_manifest_for_retry(tmp_path, monkeypatch):
     assert path.exists() and not screen.exists()
     sweep()
     assert not path.exists()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_detached_diagnostics(tmp_path, monkeypatch, enabled):
+    monkeypatch.setenv("MUSE_KR_HOME", str(tmp_path))
+    monkeypatch.setenv("MUSE_KR_DIAGNOSTICS", str(int(enabled)))
+
+    def launch(command, **options):
+        assert options["stdout"] == cli.subprocess.DEVNULL
+        if enabled:
+            options["stderr"].write(b"diagnostic")
+        else:
+            assert options["stderr"] == cli.subprocess.DEVNULL
+        return SimpleNamespace(pid=42)
+
+    monkeypatch.setattr(cli.subprocess, "Popen", launch)
+    monkeypatch.setattr(cli, "_follow", Mock(return_value=0))
+    assert cli.main(["login", "naver", "--detach"]) == 0
+    log = tmp_path / "login.log"
+    assert log.exists() == enabled
+    if enabled:
+        assert log.read_bytes() == b"diagnostic"
+        assert stat.S_IMODE(log.stat().st_mode) == 0o600

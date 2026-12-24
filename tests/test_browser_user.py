@@ -117,6 +117,7 @@ def test_keep_original_profile(root, monkeypatch, platform, enabled):
 
 
 def test_default_root_launch(root, monkeypatch):
+    monkeypatch.setenv("MUSE_KR_DIAGNOSTICS", "1")
     monkeypatch.delenv("MUSE_KR_DROP_PRIVILEGE")
     monkeypatch.setattr(browser, "alive", lambda port: True)
     launch = Mock(return_value=SimpleNamespace(pid=42))
@@ -124,6 +125,7 @@ def test_default_root_launch(root, monkeypatch):
     assert browser.start(headless=True)["sandbox"] is False
     assert "--no-sandbox" in launch.call_args.args[0]
     assert "user" not in launch.call_args.kwargs
+    assert (core.home() / "browser.log").is_file()
 
 
 @pytest.mark.parametrize("disable", [True, False])

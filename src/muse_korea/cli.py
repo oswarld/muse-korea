@@ -8,11 +8,12 @@ import shutil
 import subprocess
 import sys
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 from . import __version__, artifacts, browser, cron, flow, lookups, qr, recipes, services, skill
 from .state import StateError
-from .core import Emitter, home, read_json, subdir, write_private
+from .core import Emitter, diagnostic_log, home, read_json, subdir, write_private
 
 TERMINAL = {"logged_in", "already_logged_in", "timeout", "error"}
 
@@ -136,8 +137,9 @@ def cmd_login(args) -> int:
             if value:
                 command += [flag, value]
         command += [f for f, on in (("--force", args.force), ("--headless", args.headless)) if on]
-        proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, start_new_session=True)
+        with diagnostic_log("login.log", fallback=lambda: nullcontext(subprocess.DEVNULL)) as errors:
+            proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=errors, start_new_session=True)
         write_private(subdir("run") / f"{service.name}.pid", json.dumps({"pid": proc.pid}))
         return _follow(service.name, 60, as_json, first_screen=True)
 

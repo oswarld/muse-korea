@@ -52,6 +52,7 @@ muse-kr login naver --detach     # naver | kakao | coupang | gov24 | korail | ca
    - 로그인 작업이 끝나면 QR 이미지와 로그인 진행 중의 화면 캡처는 즉시 삭제된다. 링크는 작업 중 터미널과 JSON의 즉시 출력에서만 받을 수 있다.
    - `qr_link`는 QR 이미지와 같은 것이다. 계정 주인에게만 보내고 다른 곳에 옮겨 적지 않는다.
      만료되면 못 쓰므로 새 `qr` 이벤트가 오면 새 링크로 다시 보낸다.
+   - 이미 이 서비스의 로그인 작업이 실행 중이라는 오류가 나면 `login`이나 `login --detach`를 반복하지 말고 아래 `wait`로 이어 간다.
 2. `muse-kr wait naver --timeout 120`을 실행한다. 변화가 생기면 바로 돌아온다.
    - `qr`: QR이 새로 만들어졌다. 새 이미지와 새 `qr_link`를 다시 보여 준다.
    - `screen`: 화면이 바뀌었다. `screen_png`와 `numbers`, `text`를 전달한다.
