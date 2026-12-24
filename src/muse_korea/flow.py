@@ -5,10 +5,11 @@ import re
 import time
 from pathlib import Path
 
-from . import qr
+from . import artifacts, qr
 from .browser import keep_one_tab
-from .core import home, now, read_json, subdir, write_json, write_private
+from .core import home, now, read_json, subdir, write_json
 from .services import Service
+from .state import load_state, save_encrypted, state_path
 
 EXPIRED = ("유효시간이 지났", "유효 시간이 지났", "만료되었", "만료됐", "시간이 초과", "시간 초과")
 POLL = 1.5
@@ -46,10 +47,6 @@ def notice(text: str) -> str:
 
 # ---------------------------------------------------------------- 쿠키 저장·복원
 
-def state_path() -> Path:
-    return home() / "state.json"
-
-
 def meta_path() -> Path:
     return home() / "meta.json"
 
@@ -70,8 +67,8 @@ def save_state(context, services) -> int:
         services.append(Service(name="custom", label="custom", login_url="", check_url="",
                                 login_re=r"a^", domains=domains))
     cookies = owned(context.cookies(), services)
-    seen = read_json(state_path(), {}).get("browser")
-    write_json(state_path(), {"saved_at": now(), "cookies": cookies, **({"browser": seen} if seen else {})})
+    seen = load_state().get("browser")
+    save_encrypted({"saved_at": now(), "cookies": cookies, **({"browser": seen} if seen else {})})
     return len(cookies)
 
 
@@ -85,13 +82,13 @@ def needs_restore(started: bool, instance: str, seen: str | None) -> bool:
 
 
 def seen_browser() -> str | None:
-    return read_json(state_path(), {}).get("browser")
+    return load_state().get("browser")
 
 
 def remember_browser(instance: str) -> None:
-    state = read_json(state_path(), {})
+    state = load_state()
     if instance and state.get("browser") != instance:
-        write_json(state_path(), {**state, "browser": instance})
+        save_encrypted({**state, "browser": instance})
 
 
 def restorable(saved: list[dict], present: list[dict], at: float | None = None) -> list[dict]:
@@ -113,7 +110,7 @@ def restorable(saved: list[dict], present: list[dict], at: float | None = None) 
 
 
 def restore_state(context) -> int:
-    saved = read_json(state_path(), {}).get("cookies", [])
+    saved = load_state().get("cookies", [])
     todo = restorable(saved, context.cookies())
     done = 0
     for cookie in todo:  # 하나가 거부돼도 나머지는 넣는다
@@ -255,9 +252,21 @@ def _shot(page, full: bool = False) -> bytes:
 def login(context, service: Service, emit, timeout: float = 180, out: Path | None = None,
           force: bool = False, all_services=None) -> int:
     """QR을 띄우고 로그인될 때까지 기다린다. 0 성공, 2 시간 초과, 3 검증 못 함, 1 오류."""
+    try:
+        with artifacts.login_images(service.name) as capture:
+            return _login(context, service, emit, timeout, out, force, all_services, capture)
+    except BlockingIOError:
+        emit("error", service=service.name, message="이미 이 서비스의 로그인 작업이 실행 중입니다.")
+    except (OSError, ValueError) as exc:
+        emit("error", service=service.name, message=f"로그인 이미지 처리 실패. {exc}")
+    return 1
+
+
+def _login(context, service, emit, timeout, out, force, all_services, capture) -> int:
     base = {"service": service.name, "label": service.label}
     out = out or subdir("qr")
-    out.mkdir(parents=True, exist_ok=True)
+    out.mkdir(mode=0o700, parents=True, exist_ok=True)
+    out = out.absolute()
     qr_png, screen_png = out / f"{service.name}-qr.png", out / f"{service.name}-screen.png"
 
     if not force and service.name != "custom" and check(context, service):
@@ -268,17 +277,21 @@ def login(context, service: Service, emit, timeout: float = 180, out: Path | Non
 
     initial = set(context.pages)
     known = set(initial)
-    main = context.new_page()
-    known.add(main)
     try:
+        main = context.new_page()
+        known.add(main)
         active, status = _open(context, service, main, known)
         if refused(status):  # 막힌 화면을 붙잡고 기다리지 않는다. 바로 멈추고 알린다.
+            message = HINTS["blocked"]
             try:
-                write_private(screen_png, _shot(main))
-                shown = {"screen_png": str(screen_png)}
+                blocked_png = artifacts.blocked_path(service.name)
+                capture(blocked_png, qr.mask_qr_codes(_shot(active)), blocked=True)
             except Exception:
-                shown = {}
-            emit("error", reason="blocked", http_status=status, message=HINTS["blocked"], **shown, **base)
+                shown = {}  # 캡처에 실패해도 차단 사유는 전달한다.
+            else:
+                shown = {"screen_png": str(blocked_png)}
+                message += " 차단 화면은 종료 후에도 열 수 있습니다. 다음 muse-kr login 또는 muse-kr status 실행 시 삭제됩니다."
+            emit("error", reason="blocked", http_status=status, message=message, **shown, **base)
             return 1
         deadline = time.time() + timeout
         last_payload, last_sig, last_screen_at, last_notice = None, None, 0.0, ""
@@ -322,7 +335,7 @@ def login(context, service: Service, emit, timeout: float = 180, out: Path | Non
 
             seen = notice(text)
             if seen and seen != last_notice:  # QR이 아직 보여도 차단 안내는 한 번 알린다
-                write_private(screen_png, png)
+                capture(screen_png, png)
                 emit("screen", reason=seen, message=HINTS[seen], screen_png=str(screen_png),
                      text=" / ".join(lines)[:500], **base)
                 last_sig, last_screen_at = sig, time.time()
@@ -330,8 +343,8 @@ def login(context, service: Service, emit, timeout: float = 180, out: Path | Non
 
             if found and found[0] != last_payload:
                 last_payload, count, qr_seen_at = found[0], count + 1, time.time()
-                write_private(qr_png, qr.crop_qr(png, found[1]))
-                write_private(screen_png, png)
+                capture(qr_png, qr.crop_qr(png, found[1]))
+                capture(screen_png, png)
                 emit("qr", n=count, qr_png=str(qr_png), qr_link=qr.link(found[0]), screen_png=str(screen_png),
                      app=service.app, ascii=None if emit.as_json else qr.ascii_qr(found[0]), **hints, **base)
                 last_sig, last_screen_at = sig, time.time()
@@ -339,7 +352,7 @@ def login(context, service: Service, emit, timeout: float = 180, out: Path | Non
                 qr_seen_at = time.time()
             elif sig != last_sig and time.time() - last_screen_at > 4 and time.time() - started > 6:
                 # QR이 사라지고 화면이 바뀜: 숫자 선택, 추가 확인, 오류 안내 등
-                write_private(screen_png, png)
+                capture(screen_png, png)
                 emit("screen", screen_png=str(screen_png), text=" / ".join(lines)[:500], **hints, **base)
                 last_sig, last_screen_at = sig, time.time()
 
@@ -355,7 +368,7 @@ def login(context, service: Service, emit, timeout: float = 180, out: Path | Non
         emit("timeout", **base)
         return 2
     except Exception as exc:
-        emit("error", message=str(exc).splitlines()[0][:300], **base)
+        emit("error", message=(str(exc).splitlines() or [type(exc).__name__])[0][:300], **base)
         return 1
     finally:
         for page in known - initial:  # 우리가 연 로그인 탭과 팝업만 닫는다

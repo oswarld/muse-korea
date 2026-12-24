@@ -3,48 +3,80 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 
 def home() -> Path:
     """설정·프로필·세션이 저장되는 폴더 (기본 ~/.config/muse-korea, 권한 700)."""
     root = Path(os.environ.get("MUSE_KR_HOME") or Path.home() / ".config" / "muse-korea")
-    root.mkdir(parents=True, exist_ok=True)
-    try:
-        os.chmod(root, 0o700)
-    except OSError:
-        pass
-    return root
+    return private_dir(root)
 
 
-def subdir(name: str) -> Path:
-    path = home() / name
-    path.mkdir(parents=True, exist_ok=True)
+def private_dir(path: Path) -> Path:
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
-        os.chmod(path, 0o700)
+        path.chmod(0o700)
     except OSError:
         pass
     return path
 
 
-def write_private(path: Path, data: bytes | str) -> None:
+def subdir(name: str) -> Path:
+    return private_dir(home() / name)
+
+
+@contextmanager
+def file_lock(path: Path, *, blocking: bool = True):
+    """같은 설정을 쓰는 프로세스끼리 직렬화한다. 강제 종료 시 OS가 잠금을 해제한다."""
+    with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT, 0o600), "r+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK, 1)
+            except PermissionError as exc:
+                raise BlockingIOError from exc
+        else:
+            import fcntl
+
+            fcntl.flock(lock, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+        yield
+
+
+def sync_directory(directory: Path) -> None:
+    if os.name == "posix":
+        fd = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def write_private(path: Path, data: bytes | str, *, exclusive: bool = False, on_create=None) -> None:
     """권한 600으로 원자적 저장. 쿠키 등 민감한 파일에 쓴다."""
     if isinstance(data, str):
         data = data.encode("utf-8")
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "wb") as fh:
+            os.chmod(tmp, 0o600)
+            if on_create:
+                on_create(Path(tmp), os.fstat(fh.fileno()))
             fh.write(data)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    except BaseException:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
+            fh.flush()
+            os.fsync(fh.fileno())
+        if exclusive:  # 동시에 시작한 다른 프로세스가 만든 키를 덮어쓰지 않는다.
+            os.link(tmp, path)
+        else:
+            os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
 
 
 def read_json(path: Path, default):
@@ -62,6 +94,13 @@ def now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S%z")
 
 
+def diagnostic_log(name: str, *, fallback):
+    if os.environ.get("MUSE_KR_DIAGNOSTICS") != "1":
+        return fallback()
+    fd = os.open(home() / name, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    return os.fdopen(fd, "a+b")
+
+
 class Emitter:
     """이벤트를 JSON 줄(에이전트용) 또는 한국어 안내문(사람용)으로 내보낸다."""
 
@@ -73,15 +112,18 @@ class Emitter:
 
     def __call__(self, event: str, **fields) -> dict:
         record = {"event": event, **{k: v for k, v in fields.items() if v not in (None, "", [])}}
-        self.events.append(record)
-        line = json.dumps(record, ensure_ascii=False)
+        public = {k: v for k, v in record.items() if k not in ("qr_link", "ascii")}
+        # 화면 문구나 예외 메시지에 확인 주소가 섞여 있어도 로그에 남기지 않는다.
+        for field in ("text", "message"):
+            if field in public:
+                public[field] = re.sub(r"https?://\S+", "[주소 생략]", public[field], flags=re.I)
+        self.events.append(public)
         if self.log is not None:
-            # 로그인 확인용 주소가 들어가므로 본인만 읽게 만든다.
             fd = os.open(self.log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
             with os.fdopen(fd, "a", encoding="utf-8") as fh:
-                fh.write(line + "\n")
+                fh.write(json.dumps(public, ensure_ascii=False) + "\n")
         if self.as_json:
-            print(line, file=self.sink, flush=True)
+            print(json.dumps(record, ensure_ascii=False), file=self.sink, flush=True)
         else:
             text = _human(record)
             if text:
@@ -98,7 +140,7 @@ def _human(r: dict) -> str:
             lines.append(r["ascii"])
         lines.append(f"  QR 이미지: {r.get('qr_png')}")
         if r.get("qr_link"):
-            lines.append(f"  이 휴대폰에서 보고 있다면 QR을 찍는 대신 이 주소를 여세요: {r['qr_link']}")
+            lines.append(f"  휴대폰에서 보고 계시면 이 링크를 누르세요. {r['qr_link']}")
         if r.get("numbers"):
             lines.append(f"  화면에 표시된 숫자: {', '.join(r['numbers'])} (앱에서 같은 숫자를 선택)")
         if r.get("remaining"):
