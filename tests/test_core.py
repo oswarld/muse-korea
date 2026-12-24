@@ -271,6 +271,9 @@ def test_refused_and_notices():
     assert flow.refused(0, "Access Denied\nYou don't have permission to access this server.")
     assert flow.notice("Access Denied") == "blocked"
     assert flow.notice("네트워크 정보가 변경되어 로그인을 진행할 수 없습니다.") == "network_changed"
+    assert flow.notice("올바르지 않은 접근입니다.") == "login_refused"
+    assert flow.notice("QR로그인 실패") == "login_refused" and flow.notice("QR코드 로그인에 실패했습니다") == "login_refused"
+    assert "우회하지 않습니다" in flow.why("login_refused")["hint"]
     assert flow.notice("QR코드 로그인 / 남은 시간 04:59") == ""
     assert flow.why("") == {}
     assert flow.why("blocked")["reason"] == "blocked" and "우회하지 않습니다" in flow.why("blocked")["hint"]
