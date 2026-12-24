@@ -179,6 +179,9 @@ class FakeContext:
     def cookies(self):
         return self._cookies
 
+    def clear_cookies(self, domain=None):
+        self._cookies = [c for c in self._cookies if c.get("domain") != domain]
+
 
 def test_restore_when_browser_was_restarted():
     # 우리가 방금 띄웠거나, 지난번에 본 브라우저와 식별자가 다르면 새로 켜진 것이다.
@@ -197,6 +200,64 @@ def test_saving_cookies_keeps_seen_browser():
     flow.remember_browser("")  # 빈 값으로 덮어쓰지 않는다
     assert flow.seen_browser() == "abc"
     assert stat.S_IMODE(os.stat(flow.state_path()).st_mode) == 0o600
+
+
+def test_adhoc_login_cookies_survive_registry_only_saves(monkeypatch):
+    # login --url 의 임시 서비스는 registry 에 없어도 쿠키가 state.json 에 남아야 하고,
+    # 이후 status/browser stop 처럼 registry 기준으로 저장해도 지워지면 안 된다.
+    monkeypatch.setattr(flow, "POLL", 0)
+    registry = list(services.load().values())
+    custom = services.adhoc("https://etk.srail.kr/cmc/01/selectLoginForm.do")
+    cookies = [
+        {"name": "SESSION", "value": "x", "domain": "etk.srail.kr", "path": "/", "expires": -1},
+        {"name": "NID_AUT", "value": "a", "domain": ".naver.com", "path": "/"},
+        {"name": "sid", "value": "b", "domain": "mail.google.com", "path": "/"},
+    ]
+
+    class FakePage:
+        url = "https://etk.srail.kr/main"  # 로그인 화면을 벗어난 상태
+
+        def goto(self, url, **kwargs):
+            return type("Response", (), {"status": 200})()
+
+        def wait_for_timeout(self, ms):
+            pass
+
+        def is_closed(self):
+            return False
+
+        def screenshot(self, **kwargs):
+            raise RuntimeError("no screenshot in test")
+
+        def close(self):
+            pass
+
+    page = FakePage()
+
+    class LoginContext(FakeContext):
+        pages = [page]
+
+        def new_page(self):
+            return page
+
+    context = LoginContext(cookies)
+    events = []
+    assert flow.login(context, custom, lambda event, **kw: events.append(event),
+                      all_services=registry) == 0
+    assert events == ["logged_in"]
+    saved = json.loads(flow.state_path().read_text(encoding="utf-8"))["cookies"]
+    assert [c["name"] for c in saved] == ["SESSION", "NID_AUT"]
+
+    # registry 만 넘기는 저장(browser stop 등)에서도 최신 값으로 유지된다.
+    context._cookies[0] = {**cookies[0], "value": "rotated"}
+    flow.save_state(context, registry)
+    saved = json.loads(flow.state_path().read_text(encoding="utf-8"))["cookies"]
+    assert [(c["name"], c["value"]) for c in saved] == [("SESSION", "rotated"), ("NID_AUT", "a")]
+
+    # 로그아웃하면 저장본에서도 사라진다 (되살아나면 안 된다).
+    flow.logout(context, custom, registry)
+    saved = json.loads(flow.state_path().read_text(encoding="utf-8"))["cookies"]
+    assert [c["name"] for c in saved] == ["NID_AUT"]
 
 
 def test_browser_instance_from_websocket_url():

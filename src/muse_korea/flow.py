@@ -55,6 +55,15 @@ def owned(cookies: list[dict], services) -> list[dict]:
 
 
 def save_state(context, services) -> int:
+    services = list(services)
+    # --url 로 로그인한 임시 서비스는 registry 에 없으므로, 로그인 때 meta 에 남긴
+    # 도메인으로 함께 저장한다. 안 그러면 status/browser stop 처럼 registry 기준으로
+    # 저장할 때 그 쿠키가 state.json 에서 지워져 재시작 뒤 로그인이 풀린다.
+    custom = read_json(meta_path(), {}).get("custom", {})
+    domains = [d for d in custom.get("domains", []) if isinstance(d, str)] if isinstance(custom, dict) else []
+    if domains and not any(s.name == "custom" for s in services):
+        services.append(Service(name="custom", label="custom", login_url="", check_url="",
+                                login_re=r"a^", domains=domains))
     cookies = owned(context.cookies(), services)
     seen = read_json(state_path(), {}).get("browser")
     write_json(state_path(), {"saved_at": now(), "cookies": cookies, **({"browser": seen} if seen else {})})
@@ -283,8 +292,11 @@ def login(context, service: Service, emit, timeout: float = 180, out: Path | Non
             if away >= 2:
                 verified = True if service.name == "custom" else check(context, service)
                 if verified or away >= 8:
-                    mark(service, logged_in_at=now(), last_ok=now(), status="ok" if verified else "unknown")
-                    save_state(context, all_services or [service])
+                    # 임시 서비스(--url)는 registry 에 없어 all_services 만으로는 쿠키가 걸러진다.
+                    # 현재 서비스를 항상 포함하고, 도메인을 meta 에 남겨 이후 저장에서도 유지한다.
+                    mark(service, logged_in_at=now(), last_ok=now(), status="ok" if verified else "unknown",
+                         **({"domains": service.domains} if service.name == "custom" else {}))
+                    save_state(context, [*(all_services or []), service])
                     emit("logged_in", verified=bool(verified), **base)
                     return 0 if verified else 3
 
