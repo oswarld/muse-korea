@@ -17,6 +17,7 @@ def root(tmp_path, monkeypatch):
     monkeypatch.setenv("MUSE_KR_HOME", str(tmp_path / "config"))
     monkeypatch.delenv("MUSE_KR_CDP_URL", raising=False)
     monkeypatch.delenv("MUSE_KR_NO_SANDBOX", raising=False)
+    monkeypatch.setenv("MUSE_KR_DROP_PRIVILEGE", "1")
     monkeypatch.setattr(browser.sys, "platform", "linux")
     monkeypatch.setattr(os, "geteuid", lambda: 0)
     monkeypatch.setattr(browser_user, "_account", lambda: USER)
@@ -34,6 +35,7 @@ def root(tmp_path, monkeypatch):
         return os.stat_result(fields)
 
     monkeypatch.setattr(Path, "stat", root_stat)
+    monkeypatch.setattr(Path, "lstat", lambda path: root_stat(path, follow_symlinks=False))
     monkeypatch.setattr(browser_user, "BASE", base)
     monkeypatch.setattr(browser_user, "_prepare_base", lambda: None)
     monkeypatch.setattr(os, "chown", Mock())
@@ -104,16 +106,39 @@ def test_shared_chromium_rejects_linked_tree(root, tmp_path, monkeypatch):
     assert stat.S_IMODE(outside.stat().st_mode) == 0o700
 
 
-def test_root_launch_migrates_profile_and_drops_privileges(root, monkeypatch):
+@pytest.mark.parametrize("platform,enabled", [("linux", False), ("darwin", True)])
+def test_keep_original_profile(root, monkeypatch, platform, enabled):
+    monkeypatch.setattr(browser.sys, "platform", platform)
+    if not enabled:
+        monkeypatch.delenv("MUSE_KR_DROP_PRIVILEGE")
+    monkeypatch.setattr(browser_user, "_account", Mock(side_effect=AssertionError))
+    assert browser_user.prepare("chrome", {}) == ("chrome", core.home() / "profile", {})
+    assert not list(root.iterdir())
+
+
+def test_default_root_launch(root, monkeypatch):
+    monkeypatch.delenv("MUSE_KR_DROP_PRIVILEGE")
+    monkeypatch.setattr(browser, "alive", lambda port: True)
+    launch = Mock(return_value=SimpleNamespace(pid=42))
+    monkeypatch.setattr(browser.subprocess, "Popen", launch)
+    assert browser.start(headless=True)["sandbox"] is False
+    assert "--no-sandbox" in launch.call_args.args[0]
+    assert "user" not in launch.call_args.kwargs
+
+
+@pytest.mark.parametrize("disable", [True, False])
+def test_root_launch_migrates_profile_and_drops_privileges(root, monkeypatch, disable):
     old = core.subdir("profile")
     (old / "Default").mkdir()
     (old / "Default" / "data").write_bytes(b"test")
-    monkeypatch.setenv("MUSE_KR_NO_SANDBOX", "1")
+    if disable:
+        monkeypatch.setenv("MUSE_KR_NO_SANDBOX", "1")
     monkeypatch.setattr(browser, "alive", lambda port: True)
     launch = Mock(return_value=SimpleNamespace(pid=42))
     monkeypatch.setattr(browser.subprocess, "Popen", launch)
     info = browser.start(headless=True)
-    assert info["sandbox"] and "--no-sandbox" not in launch.call_args.args[0]
+    assert info["sandbox"] is not disable
+    assert ("--no-sandbox" in launch.call_args.args[0]) == disable
     options = launch.call_args.kwargs
     assert options["user"] == USER.pw_uid and options["group"] == USER.pw_gid
     assert options["extra_groups"] == [] and "MUSE_KR_HOME" not in options["env"]
@@ -178,6 +203,7 @@ def test_warn_on_every_unsandboxed_reuse(root, monkeypatch, capsys):
     browser._kill.assert_not_called()
 
 
+@pytest.mark.skipif(not browser.sys.platform.startswith("linux"), reason="Linux worker fixture")
 def test_worker_warns_before_cdp_connection_failure(root, monkeypatch):
     from muse_korea import cli
 

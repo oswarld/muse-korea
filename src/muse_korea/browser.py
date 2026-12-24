@@ -233,7 +233,9 @@ def start(headless: bool | None = None, *, emit=None) -> dict:
 
     port = _free_port(int(os.environ.get("MUSE_KR_PORT") or DEFAULT_PORT))
     log_path = home() / "browser.log"
-    sandbox = True
+    # Linux root로 그대로 실행하는 Chromium은 샌드박스를 지원하지 않는다.
+    root = sys.platform.startswith("linux") and not identity and os.geteuid() == 0
+    sandbox = not root and os.environ.get("MUSE_KR_NO_SANDBOX") != "1"
     while True:
         offset = log_path.stat().st_size if log_path.exists() else 0
         try:

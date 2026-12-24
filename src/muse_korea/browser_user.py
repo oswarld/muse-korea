@@ -6,6 +6,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 from itertools import chain
 from pathlib import Path
@@ -109,7 +110,8 @@ def _shared_binary(binary: str, gid: int) -> str:
 
 
 def prepare(binary: str, env: dict) -> tuple[str, Path, dict]:
-    if not hasattr(os, "geteuid") or os.geteuid() != 0:
+    if (os.environ.get("MUSE_KR_DROP_PRIVILEGE") != "1"
+            or not sys.platform.startswith("linux") or os.geteuid() != 0):
         return binary, subdir("profile"), {}
 
     user = _account()
