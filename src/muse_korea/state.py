@@ -4,11 +4,15 @@ from __future__ import annotations
 import base64
 import json
 import math
+import os
 from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
 
 from .core import file_lock, home, sync_directory, write_json, write_private
+
+
+_RESET = "\n백업 없이 새로 시작하려면 설정 폴더에서 state.json, state.key, state.key.pending 중 있는 파일을 삭제하세요."
 
 
 class StateError(RuntimeError):
@@ -72,7 +76,7 @@ def save_encrypted(data: dict) -> None:
                 _load_locked()
             _save(data, home() / "state.key")
     except (InvalidToken, OSError, ValueError, TypeError, OverflowError, RecursionError) as exc:
-        raise StateError("세션 저장 실패. state.json과 state.key의 형식과 권한을 확인하세요.") from exc
+        raise StateError("세션 저장 실패. state.json과 state.key의 형식과 권한을 확인하세요." + _RESET) from exc
 
 
 def load_state() -> dict:
@@ -81,7 +85,7 @@ def load_state() -> dict:
             return _load_locked()
     except (InvalidToken, OSError, ValueError, TypeError, OverflowError, RecursionError) as exc:
         raise StateError("세션을 읽거나 복호화할 수 없습니다. state.json과 state.key를 확인하세요. "
-                         "이전 중인 state.key.pending 파일도 보존하세요.") from exc
+                         "이전 중인 state.key.pending 파일도 보존하세요." + _RESET) from exc
 
 
 def _load_locked() -> dict:
@@ -111,6 +115,6 @@ def _load_locked() -> dict:
         _save(data, pending)
     # 교체 전 중단되면 평문에서 재시도하고, 교체 후라면 위에서 임시 키로 인증한 뒤 마무리한다.
     if not key.exists():
-        pending.replace(key)
+        os.replace(pending, key)
         sync_directory(key.parent)
     return data

@@ -18,7 +18,10 @@ def home() -> Path:
 
 def private_dir(path: Path) -> Path:
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path.chmod(0o700)
+    try:
+        path.chmod(0o700)
+    except OSError:
+        pass
     return path
 
 

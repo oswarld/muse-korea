@@ -245,18 +245,18 @@ def test_adhoc_login_cookies_survive_registry_only_saves(monkeypatch):
     assert flow.login(context, custom, lambda event, **kw: events.append(event),
                       all_services=registry) == 0
     assert events == ["logged_in"]
-    saved = json.loads(flow.state_path().read_text(encoding="utf-8"))["cookies"]
+    saved = flow.load_state()["cookies"]
     assert [c["name"] for c in saved] == ["SESSION", "NID_AUT"]
 
     # registry 만 넘기는 저장(browser stop 등)에서도 최신 값으로 유지된다.
     context._cookies[0] = {**cookies[0], "value": "rotated"}
     flow.save_state(context, registry)
-    saved = json.loads(flow.state_path().read_text(encoding="utf-8"))["cookies"]
+    saved = flow.load_state()["cookies"]
     assert [(c["name"], c["value"]) for c in saved] == [("SESSION", "rotated"), ("NID_AUT", "a")]
 
     # 로그아웃하면 저장본에서도 사라진다 (되살아나면 안 된다).
     flow.logout(context, custom, registry)
-    saved = json.loads(flow.state_path().read_text(encoding="utf-8"))["cookies"]
+    saved = flow.load_state()["cookies"]
     assert [c["name"] for c in saved] == ["NID_AUT"]
 
 

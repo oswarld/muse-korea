@@ -45,8 +45,13 @@ def test_migrate_once(legacy, config):
     assert state.load_state() == legacy
     assert path.read_text() == encrypted
     path.write_text(json.dumps(legacy))
-    with pytest.raises(state.StateError):
+    with pytest.raises(state.StateError, match="state.json, state.key, state.key.pending"):
         state.load_state()
+
+
+def test_private_dir_without_chmod(config, monkeypatch):
+    monkeypatch.setattr(type(config), "chmod", Mock(side_effect=PermissionError))
+    assert core.home().is_dir()
 
 
 @pytest.mark.parametrize("fault", ["missing", "wrong", "malformed", "truncated", "tampered", "bad_cookie"])
@@ -111,6 +116,7 @@ def test_retry_interrupted_migration(config, monkeypatch, failure):
 
     with monkeypatch.context() as patch:
         patch.setattr(core.os, "fsync", track_sync)
+        patch.setattr(type(path), "replace", Mock(side_effect=AssertionError))
         patch.setattr(core.os, "replace", interrupt)
         with pytest.raises(state.StateError):
             state.load_state()
