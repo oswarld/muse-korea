@@ -6,45 +6,71 @@ import os
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 
 def home() -> Path:
     """설정·프로필·세션이 저장되는 폴더 (기본 ~/.config/muse-korea, 권한 700)."""
     root = Path(os.environ.get("MUSE_KR_HOME") or Path.home() / ".config" / "muse-korea")
-    root.mkdir(parents=True, exist_ok=True)
-    try:
-        os.chmod(root, 0o700)
-    except OSError:
-        pass
-    return root
+    return private_dir(root)
 
 
-def subdir(name: str) -> Path:
-    path = home() / name
-    path.mkdir(parents=True, exist_ok=True)
+def private_dir(path: Path) -> Path:
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
-        os.chmod(path, 0o700)
+        path.chmod(0o700)
     except OSError:
         pass
     return path
 
 
-def write_private(path: Path, data: bytes | str) -> None:
+def subdir(name: str) -> Path:
+    return private_dir(home() / name)
+
+
+@contextmanager
+def file_lock(path: Path, *, blocking: bool = True):
+    """같은 설정을 쓰는 프로세스끼리 직렬화한다. 강제 종료 시 OS가 잠금을 해제한다."""
+    with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT, 0o600), "r+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+        yield
+
+
+def sync_directory(directory: Path) -> None:
+    if os.name == "posix":
+        fd = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def write_private(path: Path, data: bytes | str, *, exclusive: bool = False) -> None:
     """권한 600으로 원자적 저장. 쿠키 등 민감한 파일에 쓴다."""
     if isinstance(data, str):
         data = data.encode("utf-8")
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "wb") as fh:
+            os.chmod(tmp, 0o600)
             fh.write(data)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    except BaseException:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
+            fh.flush()
+            os.fsync(fh.fileno())
+        if exclusive:  # 동시에 시작한 다른 프로세스가 만든 키를 덮어쓰지 않는다.
+            os.link(tmp, path)
+        else:
+            os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
 
 
 def read_json(path: Path, default):

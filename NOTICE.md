@@ -55,6 +55,7 @@ curl -fsSL https://raw.githubusercontent.com/oswarld/muse-korea/main/install.sh 
 | 라이브러리 | 라이선스 | 용도 |
 | --- | --- | --- |
 | [Playwright for Python](https://github.com/microsoft/playwright-python) | Apache-2.0 | 브라우저 연결 |
+| [cryptography](https://github.com/pyca/cryptography) | Apache-2.0 또는 BSD | 쿠키 저장본 암호화와 무결성 검증 |
 | [Pillow](https://github.com/python-pillow/Pillow) | MIT-CMU | 화면 캡처 자르기 |
 | [zxing-cpp](https://github.com/zxing-cpp/zxing-cpp) | Apache-2.0 | QR 인식 |
 | [qrcode](https://github.com/lincolnloop/python-qrcode) | BSD | 터미널에 QR 그리기 |
