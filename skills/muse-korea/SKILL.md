@@ -90,9 +90,10 @@ muse-kr keepalive --install    # 20분마다 자동 실행 (crontab). --uninstal
 
 ## 4. 로그인된 브라우저 쓰기
 
-- 브라우저는 계속 켜져 있다. `muse-kr browser status`의 `endpoint`
+- `muse-kr browser status`에서 `running`이 참이면 출력의 `endpoint`
   또는 설정 폴더의 `browser.json`에 기록된 `endpoint`에 CDP로 붙으면 로그인된 상태로 페이지를 연다.
-  기본 주소는 `http://127.0.0.1:<임시 포트>`이고, `MUSE_KR_PORT`로 포트를 지정할 수 있다.
+  기본 주소는 `http://127.0.0.1:9344`이고, `MUSE_KR_PORT`로 첫 포트를 지정할 수 있다.
+  충돌하거나 검증에 실패하면 임시 포트로 바뀔 수 있으니 실제 `endpoint`를 확인한다.
 - 반대로 이미 쓰는 브라우저가 CDP 포트를 열고 있다면
   `MUSE_KR_CDP_URL=http://127.0.0.1:<포트>`를 지정해 그 브라우저에서 로그인시킨다.
 - 다른 도구에 쿠키를 넘길 때: `muse-kr cookies naver --format netscape -o <파일>`

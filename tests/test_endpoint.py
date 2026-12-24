@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import socket
@@ -31,15 +32,15 @@ def launch(local_browser, monkeypatch):
 
 @pytest.mark.parametrize("override", [False, True])
 def test_endpoint_and_launch_flags(launch, monkeypatch, override):
-    preferred = browser._free_port(0) if override else 0
+    preferred = 41001 if override else 9344
     if override:
         monkeypatch.setenv("MUSE_KR_PORT", str(preferred))
-    choose = Mock(wraps=browser._free_port)
+    choose = Mock(return_value=preferred)
     monkeypatch.setattr(browser, "_free_port", choose)
     info = browser.start(headless=True)
     choose.assert_called_once_with(preferred)
     port = info["port"]
-    assert 0 < port <= 65535 and (not override or preferred == port)
+    assert preferred == port
     args = launch.call_args.args[0]
     assert "--remote-debugging-address=127.0.0.1" in args
     assert f"--remote-debugging-port={port}" in args
@@ -50,6 +51,30 @@ def test_endpoint_and_launch_flags(launch, monkeypatch, override):
     assert not browser.start()["started"]
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     launch.assert_called_once()
+
+
+def test_default_port_conflict(launch, monkeypatch):
+    choose = Mock(side_effect=[browser.BrowserError("busy"), 41002])
+    monkeypatch.setattr(browser, "_free_port", choose)
+    assert browser.start(headless=True)["port"] == 41002
+    assert [call.args[0] for call in choose.call_args_list] == [9344, 0]
+
+
+def test_legacy_browser_requires_restart(launch):
+    info = {"port": 9344, "endpoint": "http://127.0.0.1:9344", "pid": 42}
+    core.write_json(browser.info_path(), info)
+    with pytest.raises(browser.BrowserError, match="muse-kr browser stop"):
+        browser.start()
+    assert browser.status() == {**info, "running": False}
+    assert core.read_json(browser.info_path(), {}) == info
+    launch.assert_not_called()
+
+
+def test_stopped_browser_retains_info(launch, monkeypatch):
+    browser.start(headless=True)
+    saved = core.read_json(browser.info_path(), {})
+    monkeypatch.setattr(browser, "_local_instance", lambda port: None)
+    assert browser.status() == {**saved, "running": False}
 
 
 def test_busy_explicit_port(launch, monkeypatch, capsys):
@@ -147,6 +172,20 @@ def test_racing_listener_is_rejected_before_publishing(local_browser, monkeypatc
     servers = []
     processes = []
 
+    # 오프라인 네임스페이스에서 루프백이 내려간 경우에도 HTTP 요청과 응답을 검증한다.
+    def connect(connection):
+        address = (connection.host, connection.port)
+        assert address[0] == "127.0.0.1"
+        server = next(s for s in servers if s.server_port == address[1])
+        client, peer = socket.socketpair()
+        client.settimeout(connection.timeout)
+        threading.Thread(target=server.process_request, args=(peer, address), daemon=True).start()
+        connection.sock = client
+
+    with socket.socket() as probe:
+        if probe.connect_ex(("127.0.0.1", 0)) == errno.ENETUNREACH:
+            monkeypatch.setattr(browser.http.client.HTTPConnection, "connect", connect)
+
     class Version(BaseHTTPRequestHandler):
         def do_GET(self):
             assert self.path == "/json/version"
@@ -226,4 +265,19 @@ def test_matching_response_cannot_revive_exited_browser(local_browser, monkeypat
     monkeypatch.setattr(browser, "_local_instance", lambda port: "same-id")
     with pytest.raises(browser.BrowserError, match="CDP"):
         browser.start(headless=True)
+    assert not browser.info_path().exists()
+
+
+def test_old_diagnostic_output_cannot_verify_new_launch(local_browser, monkeypatch):
+    monkeypatch.setenv("MUSE_KR_DIAGNOSTICS", "1")
+    log = core.home() / "browser.log"
+    log.write_text("DevTools listening on ws://127.0.0.1:9344/devtools/browser/old\n")
+    monkeypatch.setattr(browser, "_local_instance", lambda port: "old")
+    monkeypatch.setattr(browser, "_free_port", Mock(side_effect=[9344, 41001, 41002]))
+    proc = Mock()
+    proc.poll.return_value = None
+    monkeypatch.setattr(browser.subprocess, "Popen", Mock(return_value=proc))
+    with pytest.raises(browser.BrowserError, match="CDP"):
+        browser.start(headless=True)
+    assert proc.terminate.call_count == 3
     assert not browser.info_path().exists()

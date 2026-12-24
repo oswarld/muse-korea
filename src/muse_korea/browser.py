@@ -26,6 +26,7 @@ from .browser_user import BrowserError
 from .core import diagnostic_log, home, read_json, write_json
 
 LOOPBACK = "127.0.0.1"
+DEFAULT_PORT = 9344
 PORT_ATTEMPTS = 3
 MAC = [
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -287,14 +288,14 @@ def start(headless: bool | None = None, *, emit=None) -> dict:
     if current is not None:
         if not current or info.get("instance") != current:
             raise BrowserError("저장된 CDP 주소에서 브라우저를 확인할 수 없습니다. "
-                               "기존 브라우저를 종료한 뒤 다시 시작하세요.")
+                               "작업을 마친 뒤 `muse-kr browser stop`을 실행하고 다시 시작하세요.")
         info = _reuse_info(info)
         if info.get("warning"):
             _warn(info["warning"], emit)
         return {**info, "started": False}
 
     try:
-        preferred = int(os.environ.get("MUSE_KR_PORT") or 0)
+        preferred = int(os.environ.get("MUSE_KR_PORT") or DEFAULT_PORT)
         if not 0 <= preferred <= 65535:
             raise ValueError
     except ValueError as exc:
@@ -322,14 +323,17 @@ def start(headless: bool | None = None, *, emit=None) -> dict:
     # Linux root로 그대로 실행하는 Chromium은 샌드박스를 지원하지 않는다.
     root = sys.platform.startswith("linux") and not identity and os.geteuid() == 0
     sandbox = not root and os.environ.get("MUSE_KR_NO_SANDBOX") != "1"
+    next_port = preferred
     tried_ports = set()
     try:
         for attempt in range(1, PORT_ATTEMPTS + 1):
-            if preferred and attempt == 2:
-                tried_ports.add(preferred)  # 첫 bind에서 실패한 경우에도 같은 포트는 제외한다.
+            if preferred and next_port == 0:
+                tried_ports.add(preferred)
                 _warn(f"지정한 포트({preferred})에서 CDP를 시작하지 못해 다른 로컬 포트로 재시도합니다.", emit)
+                preferred = 0
+            requested, next_port = next_port, 0
             try:
-                port = _free_port(preferred if attempt == 1 else 0)
+                port = _free_port(requested)
                 if port in tried_ports:
                     raise BrowserError(f"이미 시도한 디버깅 포트({port})가 다시 선택됐습니다.")
             except BrowserError:
@@ -362,6 +366,9 @@ def start(headless: bool | None = None, *, emit=None) -> dict:
             if attempt == PORT_ATTEMPTS or (sandbox_error and not can_fallback):
                 raise BrowserError(f"브라우저가 바로 종료됐습니다. {explain(output)}")
             if sandbox_error:
+                # 샌드박스 문제만 해결해 다시 띄울 때는 같은 포트를 먼저 시도한다.
+                next_port = port
+                tried_ports.remove(port)
                 sandbox = False
                 warning = (warning + " " if warning else "") + (
                     "경고! Chromium 샌드박스 실행 실패로 보호 기능 없이 `--no-sandbox`로 다시 시도합니다. "
@@ -456,7 +463,7 @@ def status() -> dict:
     info = _local_info()
     running = bool(info.get("instance") and _local_instance(info["port"]) == info["instance"])
     if not running:
-        return {"running": False}
+        return {**info, "running": False}
     return {**_reuse_info(info), "running": True}
 
 

@@ -170,12 +170,16 @@ def test_disable_sandbox_only_on_sandbox_failure(root, monkeypatch, reason, stri
 
     if strict:
         monkeypatch.setenv("MUSE_KR_NO_SANDBOX", "0")
-    monkeypatch.setattr(browser, "_free_port", Mock(side_effect=[41001, 41002, 41003]))
+    ports = iter([41002, 41003])
+    choose = Mock(side_effect=lambda preferred: preferred or next(ports))
+    monkeypatch.setattr(browser, "_free_port", choose)
     monkeypatch.setattr(browser.subprocess, "Popen", launch)
     monkeypatch.setattr(browser, "_wait_for_browser", lambda *_: "our-browser" if fallback and len(attempts) == 2 else None)
     if fallback:
+        # 샌드박스 실패는 포트 충돌이 아니다.
         info = browser.start(headless=True)
         assert not info["sandbox"] and "--no-sandbox" in info["warning"]
+        assert [call.args[0] for call in choose.call_args_list] == [9344, 9344]
         assert "--no-sandbox" in attempts[1] and "--no-sandbox" in capsys.readouterr().err
     else:
         with pytest.raises(browser.BrowserError):
